@@ -774,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "completype-fts"
-version = "0.0.0"
+version = "0.2.5"
 dependencies = [
  "frostem",
  "fst",

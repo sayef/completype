@@ -1,6 +1,14 @@
 # completype-fts
 
-Embedded full-text search with exact BM25 top-k, typo tolerance and memory-mapped segments.
+Embedded full-text search with exact BM25 top-k, typo tolerance and memory-mapped segments. A library, not a
+server: an index is a directory, searched inside your process.
+
+```sh
+cargo add completype-fts
+```
+
+The API is experimental and may change in any release before 1.0; the segment format is versioned, and older
+segments keep opening.
 
 ```rust
 use completype_fts::Index;
@@ -81,11 +89,20 @@ let hits = reader.query(&Query::new("pizza").phrase_slop("new york", 2));
 
 - **Phrases.** `Index::with_positions(true)` keeps every token's position, per field, in sections of their own aligned with the postings windows, so other queries never read them. A quoted phrase (`"new york"`, or `"new york"~2` with Lucene's slop) or `Query::phrase` is one more clause, scored like Lucene: BM25 of the phrase frequency, with the IDFs of its words summed; a sloppy match counts `1 / (1 + distance)`. Its window bound is the smallest bound of its words, since a phrase occurs no more often than its rarest word, so results stay exact. Phrase words keep stop words, are stemmed like everything else and are never spelling-corrected. Repeated values of one field are 100 positions apart, so phrases do not join them. A phrase alone is matched in document order, led by its rarest word, which the others reach through skip entries every 16 windows. Positions are recorded in the manifest at the first commit; they add about half to a segment of short texts and double one of long texts. Without positions `Reader::query` searches a phrase's words as plain terms, so quotes typed into a search box never empty the results; `Reader::try_query` refuses phrases there. Version 4 segments, from before positions, still open.
 
+## Performance
+
+On BEIR, results equal tantivy's and Lucene's BM25 exactly, and typos cost far less: with synthetic typos,
+Quora keeps nDCG@10 0.740 against tantivy's 0.644, and NFCorpus 0.307 against 0.163. In process, with
+reordered segments, it leads tantivy at p50, p95 and p99 on all seven corpora at top 10 and top 100, for
+example 0.42 ms against 1.19 ms at the median on Quora. Phrase queries are slower than tantivy's at the
+median. Methods, every table and the raw results are in
+[Benchmarks](https://completype.pages.dev/benchmarks/#full-text-search).
+
 ## Not yet
 
-Facet counts, sorting by a field, per-field analyzers.
+Facet counts, sorting by a field, per-field analyzers, indexes in object storage.
 
 ## Python
 
-Experimental bindings, with no semver promise, ship in the `completype` wheel as `completype.fts`; see the
+Experimental bindings ship in the `completype` wheel as `completype.fts`; see the
 [full-text search guide](https://completype.pages.dev/guides/full-text-search/).

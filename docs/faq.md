@@ -9,10 +9,19 @@ still deployed however you like, on containers, VMs or functions; completype add
 ## How does completype differ from Elasticsearch, OpenSearch, Typesense or Meilisearch?
 
 Those are search servers for documents with many fields, filters and facets: you run and scale a cluster,
-and every query crosses the network. completype is serverless and does autocompletion only: it runs inside
+and every query crosses the network. completype is serverless and built for autocompletion: it runs inside
 your process, and ranks the match kinds a completion box needs (abbreviations, spelling correction, word
 decomposition) together with popularity. Many applications use both: a search server for the results
 page, completype for the box.
+
+## Can it search whole documents too?
+
+Yes, experimentally: [`completype-fts`](guides/full-text-search.md), `completype.fts` in Python, is an
+embedded full-text engine with exact BM25, weighted fields, keyword and numeric filters, stored payloads,
+typo tolerance, stemming, stop words and phrases. It returns the same BM25 results as tantivy and Lucene,
+keeps more of its relevance with typos, and searches faster than tantivy once its segments are merged
+([benchmarks](benchmarks.md#full-text-search)). It has no facet counts or sorting by a field yet, and its
+indexes live in a local directory rather than a bucket.
 
 ## How do several writers avoid conflicts without a server?
 
@@ -58,12 +67,12 @@ type. Its wordmark shows the name being completed as you type it.
 
 ## Non-features
 
-completype does one job. It deliberately does not include:
+completype does autocompletion, plus experimental full-text search. It deliberately does not include:
 
 - a server or HTTP API; it is serverless by design, so expose it through your own API if you need one (see
   the [FastAPI example](https://github.com/sayef/completype/tree/main/examples/fastapi));
-- full-text search over long documents, filtering beyond [contexts](guides/completion.md#contexts), or
-  faceting;
-- multi-field schemas; each document has one text, plus aliases and an optional embedding;
+- facet counts or sorting by a field; completion filters by [contexts](guides/completion.md#contexts), and
+  full-text search by keyword and numeric filters;
+- multi-field schemas for completion; each document has one text, plus aliases and an optional embedding;
 - built-in embedding models; bring vectors from any model;
 - sharding across machines; one index is expected to fit on one machine, memory-mapped.

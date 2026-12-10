@@ -1,4 +1,26 @@
 //! Full-text search with exact BM25 top-k over compressed, memory-mapped segments.
+//!
+//! An [`Index`] is a directory; a [`Writer`] commits atomically and a [`Reader`] searches a snapshot.
+//! Experimental: the API may change in any release before 1.0.
+//!
+//! ```
+//! use completype_fts::Index;
+//!
+//! # fn main() -> std::io::Result<()> {
+//! # let dir = std::env::temp_dir().join(format!("completype-fts-doc-{}", std::process::id()));
+//! let index = Index::open(&dir)?;
+//! let mut writer = index.writer()?;
+//! writer.add("1", "Restaurant reviews in Zürich");
+//! writer.add("2", "A recipe for sourdough bread");
+//! writer.commit()?;
+//!
+//! let hits = index.reader()?.search("resturant zurich", 10);
+//! assert_eq!(hits[0].id, "1");
+//! # drop(writer);
+//! # std::fs::remove_dir_all(&dir)?;
+//! # Ok(())
+//! # }
+//! ```
 
 mod analyzer;
 mod build;

@@ -63,6 +63,7 @@ pip install completype                                      # Python 3.11+, ever
 cargo add completype --features store                       # Rust: databases on local disk and in memory
 cargo add completype --features aws-credentials,gcp,azure   # plus S3, GCS and Azure
 cargo install completype-cli                                # the completype command
+cargo add completype-fts                                    # Rust: full-text search (experimental)
 ```
 
 The Python wheel is abi3 for CPython 3.11+ and releases the GIL while it searches and builds. The Rust
@@ -219,6 +220,29 @@ tables. An asyncio API, typed stubs and a clear exception hierarchy. Named
 [collections](https://completype.pages.dev/guides/collections/) that compact themselves. A `completype`
 command-line tool, and `tracing` events that also reach Python's `logging`.
 
+## Full-text search
+
+For the results page behind the box, `completype-fts` (`completype.fts` in Python) searches whole
+documents: exact BM25 top-k over weighted text fields, keyword and numeric filters, stored payloads, typo
+tolerance, Snowball stemming and stop words, and quoted phrases. It is experimental, and its indexes live in
+a local directory rather than a bucket.
+
+On seven BEIR corpora its results equal tantivy's and Lucene's BM25, and typos cost far less: with
+synthetic typos, Quora keeps nDCG@10 0.740 against tantivy's 0.644. Once merged, it leads tantivy at p50, p95
+and p99 on every corpus, for example 0.42 ms against 1.19 ms at the median on Quora; phrase queries are
+still slower than tantivy's. See the
+[full-text search guide](https://completype.pages.dev/guides/full-text-search/) and
+[Benchmarks](https://completype.pages.dev/benchmarks/#full-text-search).
+
+```python
+from completype import fts
+
+index = fts.Index.open("./songs-fts", language="english")
+with index.writer() as w:
+    w.add("dancing", {"title": "Dancing Queen", "artist": "ABBA"}, keywords={"genre": "pop"})
+index.search("queen dances", fields={"title": 3.0, "artist": 1.0})
+```
+
 ## Documentation
 
 | Guide | Covers |
@@ -230,21 +254,23 @@ command-line tool, and `tracing` events that also reach Python's `logging`.
 | [Layers](https://completype.pages.dev/guides/layers/) | Tenants, locales, listeners and takedowns over one catalogue |
 | [Serverless deployment](https://completype.pages.dev/guides/serverless/) and [Many writers](https://completype.pages.dev/guides/writers/) | Storage, credentials, serving, compaction, cleanup, leases and the ingestor |
 | [asyncio](https://completype.pages.dev/guides/asyncio/), [Collections](https://completype.pages.dev/guides/collections/), [Command line](https://completype.pages.dev/guides/cli/) | The other ways in |
+| [Full-text search](https://completype.pages.dev/guides/full-text-search/) | Fields, filters, stored payloads, typos, stemming, stop words and phrases, in Rust and Python |
 | [Configuration](https://completype.pages.dev/guides/configuration/) and [Observability](https://completype.pages.dev/guides/observability/) | Every setting, logs and status |
 | [Architecture](https://completype.pages.dev/architecture/) | The segment format, the query path, the database protocol and the guarantees |
 
 ## What it is not
 
-completype does one job. It deliberately does not include:
+completype does autocompletion, plus experimental full-text search. It deliberately does not include:
 
 - a server or HTTP API; expose it through your own if you need one (see the
   [FastAPI example](https://github.com/sayef/completype/tree/main/examples/fastapi));
-- full-text search over long documents, filtering beyond contexts, or faceting;
-- multi-field schemas; each document has one text, plus aliases and an optional embedding;
+- facet counts or sorting by a field, in either engine;
+- multi-field schemas for completion; each document has one text, plus aliases and an optional embedding;
 - built-in embedding models; bring vectors from any model;
 - sharding across machines; one index is expected to fit on one machine, memory-mapped.
 
-Many applications use both: a search server for the results page, completype for the box.
+Many applications use both: a search server for the results page, completype for the box. For a results
+page without facets, `completype-fts` may be enough.
 
 ## Status
 
