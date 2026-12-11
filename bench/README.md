@@ -155,6 +155,10 @@ python report.py
 **Workloads.** `--workload NAME` (default `hn`) selects the corpus; each has its own samples file, index
 data under `.cache/work/` and results under `results/NAME/`. `report.py --workload NAME` renders them.
 
+**The docs page.** `python doctables.py hn wiki music qac books` writes the tables of
+`docs/benchmarks.md`, and `uv run --no-project --with fonttools --with brotli python charts/build.py`
+draws its charts into `docs/assets/charts/`, both from these results. Run both after a new result.
+
 **Scale runs.** `scale` indexes seeded, nested subsets of the corpus, so each size contains the previous
 one. For every size it records index time, peak memory while indexing, size on disk, memory after opening
 and warm prefix latency, then deletes that index data. Results go to `results/NAME/scale-<engine>.json`.

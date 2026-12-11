@@ -131,10 +131,11 @@ def tables(workload):
 
 def splice(text, workload, name, lines):
     begin, end = f"<!-- begin {workload}-{name} -->", f"<!-- end {workload}-{name} -->"
-    pattern = re.compile(re.escape(begin) + ".*?" + re.escape(end), re.S)
+    # A table inside a collapsible Data block keeps the block's indentation.
+    pattern = re.compile(r"^([ \t]*)" + re.escape(begin) + ".*?" + re.escape(end), re.S | re.M)
     if not pattern.search(text):
         sys.exit(f"{DOC.name} has no {begin}")
-    return pattern.sub(lambda _: begin + "\n" + "\n".join(lines) + "\n" + end, text)
+    return pattern.sub(lambda m: "\n".join((m.group(1) + ln) if ln else "" for ln in [begin, *lines, end]), text)
 
 
 if __name__ == "__main__":
