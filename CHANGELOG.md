@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `completype-fts` is published on crates.io, released with completype at the same version: embedded
+  full-text search with exact BM25 top-k, weighted fields, keyword and numeric filters, stored payloads,
+  typo tolerance, stemming, stop words and phrases. Experimental, like `completype.fts`.
+
+### Fixed
+
+- `serde_json` 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+
 ## [0.2.5](https://github.com/sayef/completype/compare/v0.2.4...v0.2.5) - 2026-11-26
 
 ### Added

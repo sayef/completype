@@ -1,14 +1,17 @@
 [package]
 name = "completype-fts"
 description = "Full-text search with exact BM25 top-k over compressed, memory-mapped segments"
-version = "0.0.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-publish = false
+documentation = "https://docs.rs/completype-fts"
+readme = "README.md"
+keywords = ["full-text", "search", "bm25", "inverted-index", "typo-tolerance"]
+categories = ["text-processing", "database-implementations", "algorithms"]
 
 [dependencies]
 fst = "0.4"

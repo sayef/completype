@@ -111,3 +111,20 @@ async fn main() -> Result<(), completype::Error> {
     Ok(())
 }
 ```
+
+## Full-text search
+
+`completype-fts` is a separate, experimental crate; its reference is on
+[docs.rs/completype-fts](https://docs.rs/completype-fts), and the
+[full-text search guide](../guides/full-text-search.md#rust) shows it in use.
+
+```sh
+cargo add completype-fts
+```
+
+| Item | Role |
+|---|---|
+| [`Index`](https://docs.rs/completype-fts/latest/completype_fts/struct.Index.html) | A directory of segments: `open`, `with_analyzer`, `with_stop_words`, `with_positions`, `with_reordering`, `writer` and `reader`. |
+| [`Writer`](https://docs.rs/completype-fts/latest/completype_fts/struct.Writer.html), [`Reader`](https://docs.rs/completype-fts/latest/completype_fts/struct.Reader.html) | Adds, replaces and deletes documents and commits atomically; searches a snapshot with `search`, `query` and `documents`. |
+| [`Document`](https://docs.rs/completype-fts/latest/completype_fts/struct.Document.html), [`Query`](https://docs.rs/completype-fts/latest/completype_fts/struct.Query.html), [`Filter`](https://docs.rs/completype-fts/latest/completype_fts/enum.Filter.html) | Text, keyword, numeric and stored fields; field boosts, phrases and limits; keyword and range filters. |
+| [`Analyzer`](https://docs.rs/completype-fts/latest/completype_fts/struct.Analyzer.html), [`Language`](https://docs.rs/completype-fts/latest/completype_fts/enum.Language.html), [`StopWords`](https://docs.rs/completype-fts/latest/completype_fts/struct.StopWords.html) | Stemming, accent folding and stop-word lists. |

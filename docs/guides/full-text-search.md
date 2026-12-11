@@ -1,11 +1,13 @@
 # Full-text search
 
 `completype.fts` searches whole documents rather than completing a query: exact BM25 over named text
-fields, keyword and numeric filters, stored payloads, stemming, stop words and typo tolerance. It wraps the
-`completype-fts` crate and keeps an index in a local directory.
+fields, keyword and numeric filters, stored payloads, stemming, stop words, typo tolerance and phrases. It
+wraps the [`completype-fts`](https://crates.io/crates/completype-fts) crate, which Rust uses directly, and
+keeps an index in a local directory.
 
 !!! note "Experimental"
-    `completype.fts` may change in any release, without a semver promise.
+    `completype.fts` and `completype-fts` may change in any release before 1.0. The segment format is
+    versioned, and older segments keep opening.
 
 ## A first index
 
@@ -96,8 +98,78 @@ terms lists the documents the filter allows, with score 0.
   and a list of words works too. They are left out of queries, never out of the index, and a query of
   nothing but stop words keeps them.
 
+## Phrases
+
+Phrases need token positions, chosen when the index is created; `Index.open(path, positions=True)` keeps
+them, and a reopened index adopts its setting.
+
+```python
+index = fts.Index.open("./cities-fts", positions=True)
+with index.writer() as w:
+    w.add("a", "new york pizza")
+    w.add("b", "new and old york pizza")
+
+print([h.id for h in index.search('"new york"')])
+print([h.id for h in index.search('"new york"~2')])
+print([h.id for h in index.search('"new york" pizza')])
+```
+
+```text
+['a']
+['a', 'b']
+['a', 'b']
+```
+
+A quoted phrase is one more clause of the query, scored like Lucene's: `~2` allows two moves, and a looser
+match scores less. Other words still match on their own, so `"new york" pizza` also finds `b`, ranked below
+`a`. Phrase words keep stop words and are never spelling-corrected. Without positions, quoted words are
+searched as plain words, so quotes typed into a search box never empty the results. Positions add about half
+to an index of short texts and double one of long texts.
+
 ## Snapshots
 
 `index.search` reads the latest commit each time. For many searches, take a snapshot with
 `reader = index.reader()` and call `reader.search(...)`; `reader.get(id)` returns a stored payload and
 `len(reader)` counts the documents. Searches and commits release the GIL, so threads search in parallel.
+
+## Rust
+
+```sh
+cargo add completype-fts
+```
+
+```rust
+use completype_fts::{Analyzer, Document, Filter, Index, Language, Query};
+
+let index = Index::open("./songs-fts")?.with_analyzer(Analyzer::default().stem(Language::English));
+let mut writer = index.writer()?;
+writer.add_document(
+    "dancing",
+    &Document::new()
+        .text("title", "Dancing Queen")
+        .text("artist", "ABBA")
+        .keyword("genre", "pop")
+        .number("year", 1976)
+        .stored(r#"{"title":"Dancing Queen"}"#),
+);
+writer.commit()?;
+
+let reader = index.reader()?;
+let query = Query::new("queen dances")
+    .field("title", 3.0)
+    .field("artist", 1.0)
+    .filter(Filter::range("year", ..1980.0))
+    .limit(10);
+let hits = reader.query(&query);
+let payloads = reader.documents(&hits);
+```
+
+`Index::with_stop_words`, `with_positions` and `with_reordering` set the other options; the
+[API reference](https://docs.rs/completype-fts) lists them.
+
+## Performance
+
+On seven BEIR corpora, results equal tantivy's and Lucene's BM25, and typos cost far less than in either:
+with synthetic typos, Quora keeps nDCG@10 0.740 against tantivy's 0.644. Merged segments search faster than
+tantivy at p50, p95 and p99 on every corpus; phrase queries are still slower than tantivy's at the median.
+[Benchmarks](../benchmarks.md#full-text-search) has the tables and methods.

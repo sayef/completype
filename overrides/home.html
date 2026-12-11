@@ -172,8 +172,9 @@ engine.complete(&amp;[<span class="s">"songs"</span>], <span class="s">"danc"</s
       <details>
         <summary>How is it different from Elasticsearch, Typesense or Meilisearch?</summary>
         <p>Those are search servers for documents with many fields, filters and facets, and every query crosses
-          the network. completype does autocompletion only, inside your process. Many applications use both: a
-          search server for the results page, completype for the box.</p>
+          the network. completype does autocompletion inside your process, and its experimental
+          <a href="{{ 'guides/full-text-search/' | url }}">full-text search</a> covers results pages that need
+          no facets. Many applications use both: a search server for the results page, completype for the box.</p>
       </details>
       <details>
         <summary>How do several writers avoid conflicts without a server?</summary>
