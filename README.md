@@ -1,14 +1,14 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sayef/completype/main/assets/banner-dark.svg">
-    <img alt="completype: serverless autocompletion for Rust and Python" src="https://raw.githubusercontent.com/sayef/completype/main/assets/banner-light.svg" width="560">
+    <img alt="completype: autocompletion, vector and full-text search" src="https://raw.githubusercontent.com/sayef/completype/main/assets/banner-light.svg" width="560">
   </picture>
 </p>
 
 <p align="center">
-  <b>Autocompletion as a library. The database is a bucket.</b><br>
-  Exact, prefix, infix, abbreviation, spelling-tolerant, word-decomposing and semantic completions,<br>
-  ranked by popularity, inside your own process. No servers to run.
+  <b>Search as a library. The database is a bucket.</b><br>
+  Autocompletion with every kind of match, vector and hybrid search,<br>
+  and experimental full-text search, inside your own process. No servers to run.
 </p>
 
 <p align="center">
@@ -33,8 +33,9 @@
   <img src="https://raw.githubusercontent.com/sayef/completype/main/assets/demo.svg" alt="completype completing music queries: prefix, abbreviation, spelling correction, word decomposition and infix" width="600">
 </p>
 
-completype is an autocompletion engine that your application embeds, in Rust or through first-class Python
-bindings. In the spirit of [LanceDB](https://github.com/lancedb/lancedb), it is a library and not a service:
+completype is a search engine that your application embeds, in Rust or through first-class Python
+bindings: autocompletion, vector and hybrid search, and experimental
+[full-text search](#full-text-search). In the spirit of [LanceDB](https://github.com/lancedb/lancedb), it is a library and not a service:
 an object-store bucket or a local directory is the database, every process that serves completions reads
 the index straight from storage, and writers coordinate through the storage itself. There is no cluster to
 deploy, scale, upgrade or keep alive.

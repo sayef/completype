@@ -592,3 +592,61 @@ body:has(.cp-home) .md-main {
     padding-top: 4rem;
   }
 }
+
+/* Three kinds of search. */
+.cp-pillars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1.6rem;
+}
+
+.cp-home a.cp-pillar {
+  display: flex;
+  flex-direction: column;
+  padding: 1.2rem 1.2rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.cp-home a.cp-pillar:hover {
+  border-color: var(--md-typeset-a-color);
+}
+
+.cp-pillar h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.cp-pillar p {
+  flex: 1;
+  margin: 0 0 1rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.55;
+}
+
+.cp-pillar__tag {
+  margin-left: 0.3rem;
+  font-family: var(--cp-mono);
+  font-size: 0.55rem;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--muted);
+  vertical-align: middle;
+}
+
+.cp-pillar__fact {
+  font-family: var(--cp-mono);
+  font-size: 0.6rem;
+  color: var(--md-typeset-a-color);
+}
+
+@media screen and (max-width: 60em) {
+  .cp-pillars {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

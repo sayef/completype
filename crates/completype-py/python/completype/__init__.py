@@ -1,4 +1,4 @@
-"""completype: serverless autocompletion for Rust and Python."""
+"""completype: autocompletion, vector and hybrid search, and full-text search for Python."""
 
 from ._async import (
     AsyncClient,

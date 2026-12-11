@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "completype"
-description = "Serverless autocompletion engine for Rust and Python: exact, prefix, infix, abbreviation, spelling-tolerant, word-decomposing and semantic completions from object storage"
+description = "Serverless autocompletion, vector and hybrid search, and experimental full-text search for Python, from object storage"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

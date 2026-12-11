@@ -1,5 +1,5 @@
 site_name: completype
-site_description: "Serverless autocompletion: an embedded engine whose database is a bucket."
+site_description: "Autocompletion, vector and full-text search as a library for Rust and Python, with a bucket as the database."
 site_url: https://completype.pages.dev/
 repo_url: https://github.com/sayef/completype
 repo_name: sayef/completype
@@ -132,12 +132,12 @@ nav:
       - Documents: guides/documents.md
       - Completion: guides/completion.md
       - Semantic and hybrid: guides/semantic-hybrid.md
+      - Full-text search: guides/full-text-search.md
       - Layers: guides/layers.md
       - Serverless deployment: guides/serverless.md
       - Many writers: guides/writers.md
       - asyncio: guides/asyncio.md
       - Collections: guides/collections.md
-      - Full-text search: guides/full-text-search.md
       - Command line: guides/cli.md
       - Observability: guides/observability.md
       - Configuration: guides/configuration.md

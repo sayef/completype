@@ -96,14 +96,16 @@ spacing: { base: 4px, section: 88px on the landing page }
 The landing page (`overrides/home.html`, `docs/stylesheets/home.css`) makes one argument per section, each
 with its proof:
 
-1. **Autocompletion as a library.** The headline types itself and is completed in the selection colour,
+1. **Search as a library.** The headline types itself and is completed in the selection colour,
    cycling through five claims that the benchmarks support. The animated demo of real results sits beside it.
 2. **The numbers.** Four figures from [Benchmarks](https://completype.pages.dev/benchmarks/), with a note
    that they come from one laptop.
-3. **Every kind of match.** Six queries and their real top completions from the demo index.
-4. **The database is a bucket.** Three properties of the storage protocol and a diagram of it.
-5. **One catalogue, many views.** The layer stack and the real output of a search through it.
-6. **A few lines of code**, in Python and in Rust, then common questions and one call to action.
+3. **Three kinds of search.** Autocompletion, vector and hybrid search, and full-text search, each with a
+   link to its guide and one measured or stated fact.
+4. **Every kind of match.** Six queries and their real top completions from the demo index.
+5. **The database is a bucket.** Three properties of the storage protocol and a diagram of it.
+6. **One catalogue, many views.** The layer stack and the real output of a search through it.
+7. **A few lines of code**, in Python and in Rust, then common questions and one call to action.
 
 Every number and result on it comes from the README, the guides or the benchmark results. When those
 change, the landing page changes with them.
