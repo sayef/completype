@@ -42,6 +42,7 @@ mod dict;
 mod document;
 mod elias_fano;
 mod engine;
+mod explain;
 mod fuzzy;
 mod highlight;
 mod hybrid;
@@ -82,6 +83,7 @@ pub use engine::{
     layered_complete, layered_complete_aliases, Engine, LayeredSuggestion, Namespace,
     DEFAULT_NAMESPACE,
 };
+pub use explain::{MatchDetails, WordMatch};
 pub use hybrid::{Fusion, HybridOptions, HybridSuggestion};
 #[cfg(feature = "store")]
 pub use inbox::{ChangeSet, IngestStep, Ingestor, NamespaceChanges};
