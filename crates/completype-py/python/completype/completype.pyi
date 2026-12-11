@@ -86,6 +86,28 @@ class Suggestion:
     highlights: list[tuple[int, int]]
     """`(start, end)` character offsets of `text` that matched the query."""
     layer: str | None
+    details: MatchDetails | None
+    """Why it matched, when `Collection.complete` was asked to `explain`."""
+
+class WordMatch:
+    """One query word and the word of the matched text it met, if any."""
+    query: str
+    word: str | None
+    edits: int
+    prefix: bool
+    """Whether the query word met only the start of `word`."""
+
+class MatchDetails:
+    """How a completion's text met the query."""
+    matched: str
+    """The text compared: the document's text, or the alias that matched."""
+    words: list[WordMatch]
+    unmatched: list[str]
+    """Words of `matched` that no query word met."""
+    lexical_score: float | None
+    semantic_score: float | None
+    @property
+    def edits(self) -> int: ...
 
 class HybridSuggestion:
     __match_args__ = ("id", "text", "score", "kind", "layer")
@@ -178,12 +200,14 @@ class Index:
         vector_bits: int = 4,
         build_threads: int = 1,
     ) -> Index: ...
-    def complete(self, query: str, limit: int = 10, *, contexts: Sequence[str] | None = None) -> list[Suggestion]: ...
+    def complete(self, query: str, limit: int = 10, *, contexts: Sequence[str] | None = None, context_groups: Sequence[Sequence[str]] | None = None) -> list[Suggestion]: ...
     def complete_aliases(
-        self, query: str, limit: int = 10, *, contexts: Sequence[str] | None = None
+        self, query: str, limit: int = 10, *, contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
     ) -> list[AliasSuggestion]: ...
     def vector_search(
-        self, vector: Vector, limit: int = 10, *, contexts: Sequence[str] | None = None
+        self, vector: Vector, limit: int = 10, *, contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
     ) -> list[Suggestion]: ...
     def hybrid_search(
         self,
@@ -196,6 +220,7 @@ class Index:
         semantic_weight: float = 0.5,
         candidates: int | None = None,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
     ) -> list[HybridSuggestion]: ...
     def get(self, id: Id) -> Document | None: ...
     def ids(self) -> list[int]:
@@ -223,6 +248,7 @@ class Namespace:
         limit: int = 10,
         *,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
         ignore_missing_layers: bool = False,
         layer_weights: Sequence[float] | None = None,
     ) -> list[Suggestion]:
@@ -234,6 +260,7 @@ class Namespace:
         limit: int = 10,
         *,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
         ignore_missing_layers: bool = False,
         layer_weights: Sequence[float] | None = None,
     ) -> list[AliasSuggestion]: ...
@@ -244,6 +271,7 @@ class Namespace:
         limit: int = 10,
         *,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
         ignore_missing_layers: bool = False,
         layer_weights: Sequence[float] | None = None,
     ) -> list[Suggestion]: ...
@@ -259,6 +287,7 @@ class Namespace:
         semantic_weight: float = 0.5,
         candidates: int | None = None,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
         ignore_missing_layers: bool = False,
         layer_weights: Sequence[float] | None = None,
     ) -> list[HybridSuggestion]: ...
@@ -289,6 +318,7 @@ class Engine:
         limit: int = 10,
         *,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
         ignore_missing_layers: bool = False,
         layer_weights: Sequence[float] | None = None,
     ) -> list[Suggestion]:
@@ -300,6 +330,7 @@ class Engine:
         limit: int = 10,
         *,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
         ignore_missing_layers: bool = False,
         layer_weights: Sequence[float] | None = None,
     ) -> list[AliasSuggestion]: ...
@@ -310,6 +341,7 @@ class Engine:
         limit: int = 10,
         *,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
         ignore_missing_layers: bool = False,
         layer_weights: Sequence[float] | None = None,
     ) -> list[Suggestion]: ...
@@ -325,6 +357,7 @@ class Engine:
         semantic_weight: float = 0.5,
         candidates: int | None = None,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
         ignore_missing_layers: bool = False,
         layer_weights: Sequence[float] | None = None,
     ) -> list[HybridSuggestion]: ...
@@ -560,9 +593,11 @@ class Collection:
         aliases: bool = False,
         layers: Sequence[str] | None = None,
         contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None,
         vector: Vector | None = None,
         ignore_missing_layers: bool = False,
         layer_weights: Sequence[float] | None = None,
+        explain: bool = False,
     ) -> list[Suggestion]:
         """Completions, best first; `Suggestion.layer` is the collection each came from."""
     def optimize(self) -> int | None: ...

@@ -70,6 +70,8 @@ pub struct SearchOptions {
     pub limit: usize,
     /// Only documents tagged with any of these contexts; empty means all documents.
     pub contexts: Vec<String>,
+    /// Only documents tagged with one context of each group, on top of `contexts`.
+    pub context_groups: Vec<Vec<String>>,
     /// In layered searches, search a layer whose index does not exist as empty instead of failing.
     pub ignore_missing_layers: bool,
     layer_weights: LayerWeights,
@@ -101,6 +103,7 @@ impl SearchOptions {
         Self {
             limit,
             contexts: Vec::new(),
+            context_groups: Vec::new(),
             ignore_missing_layers: false,
             layer_weights: LayerWeights::default(),
         }
@@ -118,6 +121,19 @@ impl SearchOptions {
 
     pub fn contexts<S: Into<String>>(mut self, contexts: impl IntoIterator<Item = S>) -> Self {
         self.contexts = contexts.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Groups of contexts a document must each hold one of, such as `[["type=person"], ["coll=a", "coll=b"]]`.
+    pub fn context_groups<G, S>(mut self, groups: impl IntoIterator<Item = G>) -> Self
+    where
+        G: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.context_groups = groups
+            .into_iter()
+            .map(|g| g.into_iter().map(Into::into).collect())
+            .collect();
         self
     }
 
@@ -195,7 +211,7 @@ impl Index {
     }
 
     pub fn complete_with(&self, query: &str, options: &SearchOptions) -> Vec<Suggestion> {
-        let hits = with_filter(self.allowed(&options.contexts), || {
+        let hits = with_filter(self.filter_of(options), || {
             self.ranked(query, options.limit)
         });
         hits.into_iter()
@@ -284,7 +300,7 @@ impl Index {
         options: &SearchOptions,
     ) -> Vec<AliasSuggestion> {
         let limit = options.limit;
-        let hits = with_filter(self.allowed(&options.contexts), || {
+        let hits = with_filter(self.filter_of(options), || {
             let lower = text::lower(query);
             let stripped = text::strip(&lower);
             if self.is_short(stripped) {
@@ -313,9 +329,13 @@ impl Index {
         query: &[f32],
         options: &SearchOptions,
     ) -> Result<Vec<Suggestion>, crate::Error> {
-        with_filter(self.allowed(&options.contexts), || {
+        with_filter(self.filter_of(options), || {
             self.vector_search(query, options.limit)
         })
+    }
+
+    fn filter_of(&self, options: &SearchOptions) -> Option<crate::index::Allowed> {
+        self.allowed(&options.contexts, &options.context_groups)
     }
 
     fn is_short(&self, query: &str) -> bool {

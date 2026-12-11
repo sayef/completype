@@ -405,11 +405,22 @@ impl Index {
         self.segments[i].key(local)
     }
 
-    /// The live documents tagged with any of `contexts`, or `None` for no filter.
-    pub(crate) fn allowed(&self, contexts: &[String]) -> Option<Allowed> {
-        if contexts.is_empty() {
-            return None;
+    /// The live documents tagged with any of `contexts` and with one of each of `groups`, or
+    /// `None` for no filter; empty lists restrict nothing.
+    pub(crate) fn allowed(&self, contexts: &[String], groups: &[Vec<String>]) -> Option<Allowed> {
+        let mut lists = std::iter::once(contexts)
+            .chain(groups.iter().map(Vec::as_slice))
+            .filter(|l| !l.is_empty());
+        let mut bits = self.tagged(lists.next()?);
+        for list in lists {
+            let other = self.tagged(list);
+            bits.iter_mut().zip(other).for_each(|(b, o)| *b &= o);
         }
+        Some(Allowed(bits))
+    }
+
+    /// Bits of the documents tagged with any of `contexts`.
+    fn tagged(&self, contexts: &[String]) -> Vec<u64> {
         let mut bits = vec![0u64; self.doc_count().div_ceil(64)];
         for (seg, &base) in self.segments.iter().zip(&self.offsets) {
             for context in contexts {
@@ -421,7 +432,7 @@ impl Index {
                 }
             }
         }
-        Some(Allowed(bits))
+        bits
     }
 
     pub fn documents(&self) -> impl Iterator<Item = Document> + '_ {

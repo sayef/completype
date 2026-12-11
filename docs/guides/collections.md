@@ -93,7 +93,7 @@ URLs, `cache_dir`, `options` and [build options](configuration.md#build-options)
 
 <!-- skip-test -->
 ```python
-collection.complete(query, limit=10, *, aliases=False, layers=None, contexts=None, vector=None, ignore_missing_layers=False)
+collection.complete(query, limit=10, *, aliases=False, layers=None, contexts=None, context_groups=None, vector=None, ignore_missing_layers=False, explain=False)
 ```
 
 | Option | Default | Effect |
@@ -103,7 +103,9 @@ collection.complete(query, limit=10, *, aliases=False, layers=None, contexts=Non
 | `layers` | none | Collections searched on top of this one, later ones overriding earlier ones per id. |
 | `ignore_missing_layers` | `False` | Search a layer that does not exist as empty instead of raising `LayerNotFoundError`. |
 | `contexts` | none | Only documents tagged with any of these contexts. |
+| `context_groups` | none | Groups of contexts, such as `[["type=person"], ["coll=a", "coll=b"]]`; a document needs one context of each group. |
 | `vector` | none | An embedding of the query, fused with the text results by reciprocal rank; with an empty query, a vector search. |
+| `explain` | `False` | Fill each suggestion's `details`: which words met, at what cost, and the scores before fusion. |
 
 Each suggestion's `layer` is the collection it came from. In Rust, the options are fields of `Query`, with
 chainable setters, and a `Completion` names its collection in `collection`.
@@ -120,6 +122,33 @@ print(songs.complete("is this the real life", aliases=True))
 []
 [Suggestion(id='bohemian', text='Bohemian Rhapsody – Queen', score=0.6637, kind=MatchKind.SYNONYM, layer='songs')]
 ```
+
+### Why it matched
+
+With `explain=True`, each suggestion carries `details`, for callers that check matches strictly, such as
+entity matching:
+
+```python
+top = songs.complete("dancing quen", explain=True)[0]
+print(top.details)
+print(top.details.words[1])
+```
+
+```text
+MatchDetails(matched='Dancing Queen – ABBA', edits=1, unmatched=['ABBA'])
+WordMatch(query='quen', word='Queen', edits=1, prefix=False)
+```
+
+| Field | Meaning |
+|---|---|
+| `matched` | The text the query was compared with: the document's text, or the synonym or abbreviation that found it. |
+| `words` | Per query word: the word it met, the edits, and whether it met only the word's start. |
+| `unmatched` | Words of `matched` that no query word met: "Foundation" in "Novo Nordisk Foundation" for "novo nordisk". |
+| `edits` | Edits summed over the query words. |
+| `lexical_score`, `semantic_score` | The text and embedding scores before fusion; the semantic one only with `vector`. |
+
+The details describe; they do not change the ranking. In Rust, set `Query::explain` and read
+`Completion::details`.
 
 Layers are other collections:
 

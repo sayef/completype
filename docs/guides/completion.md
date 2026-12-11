@@ -5,9 +5,9 @@ ranked in one request; you do not choose between prefix, infix or fuzzy search.
 
 <!-- skip-test -->
 ```python
-index.complete(query, limit=10, *, contexts=None)
-engine.namespace(name).complete(query, layers, limit=10, *, contexts=None, ignore_missing_layers=False)
-engine.complete(query, layers, limit=10, *, contexts=None, ignore_missing_layers=False)   # the default namespace
+index.complete(query, limit=10, *, contexts=None, context_groups=None)
+engine.namespace(name).complete(query, layers, limit=10, *, contexts=None, context_groups=None, ignore_missing_layers=False)
+engine.complete(query, layers, limit=10, *, contexts=None, context_groups=None, ignore_missing_layers=False)   # the default namespace
 ```
 
 | Method | Returns |
@@ -141,6 +141,10 @@ returns up to `limit` results.
 ['Dancing Queen – ABBA', 'Dancing On My Own – Robyn']
 ['Dancing Queen – ABBA', 'Dancing in the Dark – Bruce Springsteen']
 ```
+
+To require several tags at once, pass `context_groups`: a document must hold one context of each group,
+and of `contexts` too when given. `context_groups=[["type=person"], ["coll=a", "coll=b"]]` keeps the people
+in collection a or b. In Rust, `SearchOptions::context_groups` and `HybridOptions::context_groups`.
 
 Contexts are the only filter completype has. Use them for genres, tenants or languages, or use separate
 indexes and [layers](layers.md) when the partitions are large.

@@ -16,7 +16,9 @@ use crate::hybrid::HybridOptions;
 use crate::search::{MatchKind, SearchOptions, Suggestion};
 use crate::segment::BuildOptions;
 use crate::store::block_on;
-use crate::{Document, Engine, Error, Index, IndexOptions, DEFAULT_NAMESPACE};
+use crate::{
+    AliasKind, Document, Engine, Error, Index, IndexOptions, MatchDetails, DEFAULT_NAMESPACE,
+};
 
 /// How a client connects and follows its database.
 #[derive(Clone, Debug)]
@@ -127,12 +129,16 @@ pub struct Query {
     pub layers: Vec<String>,
     /// Only documents tagged with any of these contexts; empty means all.
     pub contexts: Vec<String>,
+    /// Only documents tagged with one context of each group, on top of `contexts`.
+    pub context_groups: Vec<Vec<String>>,
     /// Search a layer that does not exist as empty instead of failing.
     pub ignore_missing_layers: bool,
     /// Multipliers for each collection's scores: this one's, then each of `layers`; missing ones are 1.
     pub layer_weights: Vec<f64>,
     /// An embedding of the query, for results ranked by meaning as well as by text.
     pub vector: Option<Vec<f32>>,
+    /// Fill each completion's `details`: which words met, at what cost, and the scores before fusion.
+    pub explain: bool,
 }
 
 impl Default for Query {
@@ -142,9 +148,11 @@ impl Default for Query {
             aliases: false,
             layers: Vec::new(),
             contexts: Vec::new(),
+            context_groups: Vec::new(),
             ignore_missing_layers: false,
             layer_weights: Vec::new(),
             vector: None,
+            explain: false,
         }
     }
 }
@@ -154,9 +162,11 @@ crate::setters!(Query {
     aliases: bool,
     layers: Vec<String>,
     contexts: Vec<String>,
+    context_groups: Vec<Vec<String>>,
     ignore_missing_layers: bool,
     layer_weights: Vec<f64>,
     vector: Option<Vec<f32>>,
+    explain: bool,
 });
 
 /// One completion, from whichever collection of the query's layers decided it.
@@ -172,6 +182,8 @@ pub struct Completion {
     pub highlights: Vec<std::ops::Range<usize>>,
     /// The collection the completion came from.
     pub collection: String,
+    /// Why it matched, when the query asked to `explain`.
+    pub details: Option<MatchDetails>,
 }
 
 /// A collection's size and freshness.
@@ -663,12 +675,15 @@ impl Collection {
         let layers: Vec<Option<&Index>> = held.iter().map(|i| i.as_deref()).collect();
         let search = SearchOptions::new(query.limit)
             .contexts(query.contexts.iter().cloned())
+            .context_groups(query.context_groups.iter().cloned())
             .layer_weights(query.layer_weights.iter().copied());
         let overfetch = self.inner.engine.overfetch();
+        let mut fused: FxHashMap<u64, (Option<f64>, Option<f64>)> = FxHashMap::default();
         let mut out: Vec<Completion> = match &query.vector {
             Some(vector) => {
                 let options = HybridOptions::default()
                     .contexts(query.contexts.iter().cloned())
+                    .context_groups(query.context_groups.iter().cloned())
                     .layer_weights(query.layer_weights.iter().copied());
                 crate::engine::layered_hybrid_search(
                     &layers,
@@ -679,6 +694,9 @@ impl Collection {
                     overfetch,
                 )?
                 .into_iter()
+                .inspect(|h| {
+                    fused.insert(h.id, (h.lexical_score, h.semantic_score));
+                })
                 .map(|h| Completion {
                     id: h.id,
                     key: h.key,
@@ -687,6 +705,7 @@ impl Collection {
                     kind: h.kind,
                     highlights: h.highlights,
                     collection: name(h.layer),
+                    details: None,
                 })
                 .collect()
             }
@@ -720,7 +739,19 @@ impl Collection {
                     kind: MatchKind::Synonym,
                     highlights: Vec::new(),
                     collection: name(a.layer),
+                    details: None,
                 });
+            }
+        }
+        if query.explain {
+            for c in &mut out {
+                let layer = names.iter().position(|n| *n == c.collection);
+                let index = layer.and_then(|l| layers[l]);
+                let (lexical, semantic) = match query.vector {
+                    Some(_) => fused.get(&c.id).copied().unwrap_or_default(),
+                    None => (Some(c.score), None),
+                };
+                c.details = index.map(|index| details(index, c, text, lexical, semantic));
             }
         }
         Ok(out)
@@ -764,6 +795,42 @@ fn completion(s: Suggestion, collection: String) -> Completion {
         kind: s.kind,
         highlights: s.highlights,
         collection,
+        details: None,
+    }
+}
+
+/// How `c` met `query`: against the alias that found it, or else against its text.
+fn details(
+    index: &Index,
+    c: &Completion,
+    query: &str,
+    lexical_score: Option<f64>,
+    semantic_score: Option<f64>,
+) -> MatchDetails {
+    let wanted = crate::text::lower(crate::text::strip(query));
+    let alias = |kind: AliasKind, fits: &dyn Fn(&str) -> bool| {
+        index.document(c.id).and_then(|doc| {
+            doc.aliases
+                .into_iter()
+                .filter(|a| a.kind == kind && fits(&crate::text::lower(&a.text)))
+                .min_by_key(|a| a.text.len())
+                .map(|a| a.text)
+        })
+    };
+    let matched = match c.kind {
+        MatchKind::Synonym => alias(AliasKind::Synonym, &|a| a.starts_with(&wanted)),
+        MatchKind::Abbreviation => alias(AliasKind::Abbreviation, &|a| a == wanted),
+        _ => None,
+    }
+    .unwrap_or_else(|| c.text.clone());
+    let max_edits = index.segment_config.max_edit_distance as usize;
+    let (words, unmatched) = crate::explain::explain(&matched, query, max_edits);
+    MatchDetails {
+        matched,
+        words,
+        unmatched,
+        lexical_score,
+        semantic_score,
     }
 }
 
@@ -944,5 +1011,135 @@ mod tests {
         assert!(client.collection("missing").await.is_err());
         client.drop_collection("acme").await.unwrap();
         assert_eq!(client.collections().await.unwrap(), ["shared"]);
+    }
+
+    #[tokio::test]
+    async fn explain_names_the_words_that_met_and_the_ones_left_over() {
+        let unit = |head: &[f32]| -> Vec<f32> { head.iter().copied().chain([0.0; 6]).collect() };
+        let client = connect("memory://", ConnectOptions::default().sync_every(None))
+            .await
+            .unwrap();
+        let orgs = client
+            .get_or_create_collection("orgs", Optimize::Off)
+            .await
+            .unwrap();
+        orgs.add([
+            Document::keyed("novo", "Novo Nordisk", 0.5).with_vector(unit(&[1.0, 0.0])),
+            Document::keyed("fund", "Novo Nordisk Foundation", 0.5).with_vector(unit(&[0.8, 0.6])),
+            Document::keyed("bnp", "Bangladesh Nationalist Party", 0.5)
+                .with_abbreviation("BNP")
+                .with_synonym("Jatiyatabadi Dal"),
+        ])
+        .await
+        .unwrap();
+
+        let hits = orgs
+            .complete("novo nordisk", &Query::default().explain(true))
+            .unwrap();
+        assert_eq!(keys(&hits), ["novo", "fund"]);
+        let details: Vec<&MatchDetails> =
+            hits.iter().map(|c| c.details.as_ref().unwrap()).collect();
+        assert!(details[0].unmatched.is_empty() && details[0].all_words_matched());
+        assert_eq!(details[1].unmatched, ["Foundation"]);
+        assert_eq!(details[1].lexical_score, Some(hits[1].score));
+        assert!(orgs.complete("novo", &Query::default()).unwrap()[0]
+            .details
+            .is_none());
+
+        let typo = orgs
+            .complete("nordsk", &Query::default().explain(true))
+            .unwrap();
+        let words = &typo[0].details.as_ref().unwrap().words;
+        assert_eq!(words[0].word.as_deref(), Some("Nordisk"));
+        assert_eq!(words[0].edits, 1);
+
+        let abbreviation = orgs
+            .complete("bnp", &Query::default().explain(true))
+            .unwrap();
+        assert_eq!(abbreviation[0].kind, MatchKind::Abbreviation);
+        assert_eq!(abbreviation[0].details.as_ref().unwrap().matched, "BNP");
+        let synonym = orgs
+            .complete("jatiya", &Query::default().aliases(true).explain(true))
+            .unwrap();
+        let details = synonym[0].details.as_ref().unwrap();
+        assert_eq!(details.matched, "Jatiyatabadi Dal");
+        assert_eq!(details.unmatched, ["Dal"]);
+
+        let hybrid = orgs
+            .complete(
+                "novo",
+                &Query::default()
+                    .vector(Some(unit(&[0.8, 0.6])))
+                    .explain(true),
+            )
+            .unwrap();
+        for c in &hybrid {
+            let details = c.details.as_ref().unwrap();
+            assert!(details.lexical_score.is_some() && details.semantic_score.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn context_groups_each_need_one_of_their_contexts() {
+        let client = connect("memory://", ConnectOptions::default().sync_every(None))
+            .await
+            .unwrap();
+        let names = client
+            .get_or_create_collection("names", Optimize::Off)
+            .await
+            .unwrap();
+        let doc = |key: &str, text: &str, tags: &[&str]| {
+            tags.iter()
+                .fold(Document::keyed(key, text, 0.5), |d, t| d.with_context(*t))
+        };
+        names
+            .add([
+                doc("p1", "Kader Person", &["type=person", "coll=a"]),
+                doc("p2", "Kader Other", &["type=person", "coll=b"]),
+                doc("o1", "Kader Org", &["type=org", "coll=a"]),
+            ])
+            .await
+            .unwrap();
+        let found = |query: Query| {
+            let mut found: Vec<String> = names
+                .complete("kader", &query)
+                .unwrap()
+                .into_iter()
+                .filter_map(|c| c.key)
+                .collect();
+            found.sort();
+            found
+        };
+        assert_eq!(
+            found(Query::default().contexts(vec!["coll=a".into()])),
+            ["o1", "p1"]
+        );
+        let groups = |g: &[&[&str]]| -> Vec<Vec<String>> {
+            g.iter()
+                .map(|l| l.iter().map(|s| s.to_string()).collect())
+                .collect()
+        };
+        assert_eq!(
+            found(Query::default().context_groups(groups(&[&["type=person"], &["coll=a"]]))),
+            ["p1"]
+        );
+        assert_eq!(
+            found(
+                Query::default().context_groups(groups(&[&["type=person"], &["coll=a", "coll=b"]]))
+            ),
+            ["p1", "p2"]
+        );
+        assert_eq!(
+            found(
+                Query::default()
+                    .contexts(vec!["coll=b".into()])
+                    .context_groups(groups(&[&["type=org"]]))
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            found(Query::default().context_groups(groups(&[&[]]))).len(),
+            3
+        );
     }
 }

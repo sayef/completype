@@ -387,8 +387,14 @@ fn index_options(
     }
 }
 
-fn search_options(limit: usize, contexts: Option<Vec<String>>) -> completype_rs::SearchOptions {
-    completype_rs::SearchOptions::new(limit).contexts(contexts.unwrap_or_default())
+fn search_options(
+    limit: usize,
+    contexts: Option<Vec<String>>,
+    context_groups: Option<Vec<Vec<String>>>,
+) -> completype_rs::SearchOptions {
+    completype_rs::SearchOptions::new(limit)
+        .contexts(contexts.unwrap_or_default())
+        .context_groups(context_groups.unwrap_or_default())
 }
 
 fn hybrid_options(
@@ -397,6 +403,7 @@ fn hybrid_options(
     semantic_weight: f64,
     candidates: Option<usize>,
     contexts: Option<Vec<String>>,
+    context_groups: Option<Vec<Vec<String>>>,
 ) -> PyResult<completype_rs::HybridOptions> {
     let fusion = match fusion {
         "rrf" => completype_rs::Fusion::ReciprocalRank { k: rrf_k },
@@ -410,7 +417,8 @@ fn hybrid_options(
     };
     let options = completype_rs::HybridOptions::default()
         .fusion(fusion)
-        .contexts(contexts.unwrap_or_default());
+        .contexts(contexts.unwrap_or_default())
+        .context_groups(context_groups.unwrap_or_default());
     Ok(match candidates {
         Some(n) => options.candidates(n),
         None => options,
@@ -847,6 +855,99 @@ struct Suggestion {
     kind: Py<PyAny>,
     highlights: Vec<(usize, usize)>,
     layer: Option<String>,
+    /// Why it matched, when `complete` was asked to `explain`.
+    details: Option<Py<MatchDetails>>,
+}
+
+/// How a completion's text met the query: per query word, the word it met and at what cost.
+#[pyclass(frozen, get_all, module = "completype")]
+struct MatchDetails {
+    matched: String,
+    words: Vec<Py<WordMatch>>,
+    unmatched: Vec<String>,
+    lexical_score: Option<f64>,
+    semantic_score: Option<f64>,
+}
+
+/// One query word and the word of the matched text it met, if any.
+#[pyclass(frozen, get_all, module = "completype")]
+struct WordMatch {
+    query: String,
+    word: Option<String>,
+    edits: u8,
+    prefix: bool,
+}
+
+impl MatchDetails {
+    fn from(py: Python<'_>, d: completype_rs::MatchDetails) -> PyResult<Py<Self>> {
+        let words = d
+            .words
+            .into_iter()
+            .map(|w| {
+                Py::new(
+                    py,
+                    WordMatch {
+                        query: w.query,
+                        word: w.word,
+                        edits: w.edits,
+                        prefix: w.prefix,
+                    },
+                )
+            })
+            .collect::<PyResult<_>>()?;
+        Py::new(
+            py,
+            Self {
+                matched: d.matched,
+                words,
+                unmatched: d.unmatched,
+                lexical_score: d.lexical_score,
+                semantic_score: d.semantic_score,
+            },
+        )
+    }
+}
+
+#[pymethods]
+impl MatchDetails {
+    /// Edits summed over the query words that met a word.
+    #[getter]
+    fn edits(&self, py: Python<'_>) -> usize {
+        self.words
+            .iter()
+            .map(|w| usize::from(w.borrow(py).edits))
+            .sum()
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let unmatched: Vec<String> = self
+            .unmatched
+            .iter()
+            .map(|u| py_repr(py, u))
+            .collect::<PyResult<_>>()?;
+        Ok(format!(
+            "MatchDetails(matched={}, edits={}, unmatched=[{}])",
+            py_repr(py, &self.matched)?,
+            self.edits(py),
+            unmatched.join(", ")
+        ))
+    }
+}
+
+#[pymethods]
+impl WordMatch {
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let word = match &self.word {
+            Some(w) => py_repr(py, w)?,
+            None => "None".to_owned(),
+        };
+        Ok(format!(
+            "WordMatch(query={}, word={word}, edits={}, prefix={})",
+            py_repr(py, &self.query)?,
+            self.edits,
+            if self.prefix { "True" } else { "False" }
+        ))
+    }
 }
 
 impl Suggestion {
@@ -858,6 +959,7 @@ impl Suggestion {
             score: s.score,
             kind: match_kind(py, s.kind)?,
             layer,
+            details: None,
         })
     }
 }
@@ -1085,43 +1187,46 @@ impl Index {
     }
 
     /// Ranked completions: exact, prefix, abbreviation, infix and typo-tolerant matches.
-    #[pyo3(signature = (query, limit = 10, *, contexts = None))]
+    #[pyo3(signature = (query, limit = 10, *, contexts = None, context_groups = None))]
     fn complete(
         &self,
         py: Python<'_>,
         query: &str,
         limit: usize,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
     ) -> PyResult<Vec<Suggestion>> {
-        let options = search_options(limit, contexts);
+        let options = search_options(limit, contexts, context_groups);
         let hits = py.detach(|| self.0.complete_with(query, &options));
         unlayered(py, hits, Suggestion::from)
     }
 
-    #[pyo3(signature = (query, limit = 10, *, contexts = None))]
+    #[pyo3(signature = (query, limit = 10, *, contexts = None, context_groups = None))]
     fn complete_aliases(
         &self,
         py: Python<'_>,
         query: &str,
         limit: usize,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
     ) -> PyResult<Vec<AliasSuggestion>> {
-        let options = search_options(limit, contexts);
+        let options = search_options(limit, contexts, context_groups);
         let hits = py.detach(|| self.0.complete_aliases_with(query, &options));
         unlayered(py, hits, AliasSuggestion::from)
     }
 
     /// Nearest documents by embedding, of kind "semantic", scored by inner product.
-    #[pyo3(signature = (vector, limit = 10, *, contexts = None))]
+    #[pyo3(signature = (vector, limit = 10, *, contexts = None, context_groups = None))]
     fn vector_search(
         &self,
         py: Python<'_>,
         vector: &Bound<'_, PyAny>,
         limit: usize,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
     ) -> PyResult<Vec<Suggestion>> {
         let query = query_vector(py, vector)?;
-        let options = search_options(limit, contexts);
+        let options = search_options(limit, contexts, context_groups);
         let hits = py
             .detach(|| self.0.vector_search_with(&query, &options))
             .map_err(to_py_err)?;
@@ -1130,7 +1235,7 @@ impl Index {
 
     /// Lexical and vector results fused by `fusion`: "rrf" (reciprocal rank, `rrf_k`),
     /// "weighted" (`semantic_weight` in [0, 1]) or "lexical_first".
-    #[pyo3(signature = (text, vector, limit = 10, *, fusion = "rrf", rrf_k = 60.0, semantic_weight = 0.5, candidates = None, contexts = None))]
+    #[pyo3(signature = (text, vector, limit = 10, *, fusion = "rrf", rrf_k = 60.0, semantic_weight = 0.5, candidates = None, contexts = None, context_groups = None))]
     #[allow(clippy::too_many_arguments)]
     fn hybrid_search(
         &self,
@@ -1143,9 +1248,17 @@ impl Index {
         semantic_weight: f64,
         candidates: Option<usize>,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
     ) -> PyResult<Vec<HybridSuggestion>> {
         let query = query_vector(py, vector)?;
-        let options = hybrid_options(fusion, rrf_k, semantic_weight, candidates, contexts)?;
+        let options = hybrid_options(
+            fusion,
+            rrf_k,
+            semantic_weight,
+            candidates,
+            contexts,
+            context_groups,
+        )?;
         let hits = py
             .detach(|| self.0.hybrid_search(text, &query, limit, &options))
             .map_err(to_py_err)?;
@@ -1259,10 +1372,11 @@ fn layered<T, U>(
 fn layered_options(
     limit: usize,
     contexts: Option<Vec<String>>,
+    context_groups: Option<Vec<Vec<String>>>,
     ignore_missing_layers: bool,
     layer_weights: Option<Vec<f64>>,
 ) -> completype_rs::SearchOptions {
-    search_options(limit, contexts)
+    search_options(limit, contexts, context_groups)
         .ignore_missing_layers(ignore_missing_layers)
         .layer_weights(layer_weights.unwrap_or_default())
 }
@@ -1461,7 +1575,7 @@ impl Engine {
     }
 
     /// `Namespace.complete` in the default namespace.
-    #[pyo3(signature = (query, layers, limit = 10, *, contexts = None, ignore_missing_layers = false, layer_weights = None))]
+    #[pyo3(signature = (query, layers, limit = 10, *, contexts = None, context_groups = None, ignore_missing_layers = false, layer_weights = None))]
     #[allow(clippy::too_many_arguments)]
     fn complete(
         &self,
@@ -1470,15 +1584,22 @@ impl Engine {
         layers: Vec<String>,
         limit: usize,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
         ignore_missing_layers: bool,
         layer_weights: Option<Vec<f64>>,
     ) -> PyResult<Vec<Suggestion>> {
         self.follow();
-        let options = layered_options(limit, contexts, ignore_missing_layers, layer_weights);
+        let options = layered_options(
+            limit,
+            contexts,
+            context_groups,
+            ignore_missing_layers,
+            layer_weights,
+        );
         ns_complete(py, &self.engine.default_namespace(), query, layers, options)
     }
 
-    #[pyo3(signature = (query, layers, limit = 10, *, contexts = None, ignore_missing_layers = false, layer_weights = None))]
+    #[pyo3(signature = (query, layers, limit = 10, *, contexts = None, context_groups = None, ignore_missing_layers = false, layer_weights = None))]
     #[allow(clippy::too_many_arguments)]
     fn complete_aliases(
         &self,
@@ -1487,15 +1608,22 @@ impl Engine {
         layers: Vec<String>,
         limit: usize,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
         ignore_missing_layers: bool,
         layer_weights: Option<Vec<f64>>,
     ) -> PyResult<Vec<AliasSuggestion>> {
         self.follow();
-        let options = layered_options(limit, contexts, ignore_missing_layers, layer_weights);
+        let options = layered_options(
+            limit,
+            contexts,
+            context_groups,
+            ignore_missing_layers,
+            layer_weights,
+        );
         ns_complete_aliases(py, &self.engine.default_namespace(), query, layers, options)
     }
 
-    #[pyo3(signature = (vector, layers, limit = 10, *, contexts = None, ignore_missing_layers = false, layer_weights = None))]
+    #[pyo3(signature = (vector, layers, limit = 10, *, contexts = None, context_groups = None, ignore_missing_layers = false, layer_weights = None))]
     #[allow(clippy::too_many_arguments)]
     fn vector_search(
         &self,
@@ -1504,11 +1632,18 @@ impl Engine {
         layers: Vec<String>,
         limit: usize,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
         ignore_missing_layers: bool,
         layer_weights: Option<Vec<f64>>,
     ) -> PyResult<Vec<Suggestion>> {
         self.follow();
-        let options = layered_options(limit, contexts, ignore_missing_layers, layer_weights);
+        let options = layered_options(
+            limit,
+            contexts,
+            context_groups,
+            ignore_missing_layers,
+            layer_weights,
+        );
         ns_vector_search(
             py,
             &self.engine.default_namespace(),
@@ -1518,7 +1653,7 @@ impl Engine {
         )
     }
 
-    #[pyo3(signature = (text, vector, layers, limit = 10, *, fusion = "rrf", rrf_k = 60.0, semantic_weight = 0.5, candidates = None, contexts = None, ignore_missing_layers = false, layer_weights = None))]
+    #[pyo3(signature = (text, vector, layers, limit = 10, *, fusion = "rrf", rrf_k = 60.0, semantic_weight = 0.5, candidates = None, contexts = None, context_groups = None, ignore_missing_layers = false, layer_weights = None))]
     #[allow(clippy::too_many_arguments)]
     fn hybrid_search(
         &self,
@@ -1532,13 +1667,21 @@ impl Engine {
         semantic_weight: f64,
         candidates: Option<usize>,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
         ignore_missing_layers: bool,
         layer_weights: Option<Vec<f64>>,
     ) -> PyResult<Vec<HybridSuggestion>> {
         self.follow();
-        let options = hybrid_options(fusion, rrf_k, semantic_weight, candidates, contexts)?
-            .ignore_missing_layers(ignore_missing_layers)
-            .layer_weights(layer_weights.unwrap_or_default());
+        let options = hybrid_options(
+            fusion,
+            rrf_k,
+            semantic_weight,
+            candidates,
+            contexts,
+            context_groups,
+        )?
+        .ignore_missing_layers(ignore_missing_layers)
+        .layer_weights(layer_weights.unwrap_or_default());
         let ns = self.engine.default_namespace();
         ns_hybrid_search(py, &ns, text, vector, layers, limit, options)
     }
@@ -1573,7 +1716,7 @@ impl Namespace {
 
     /// Completes over `layers` in order, later layers overriding earlier ones per document id. A
     /// missing layer raises `LayerNotFoundError` unless `ignore_missing_layers`.
-    #[pyo3(signature = (query, layers, limit = 10, *, contexts = None, ignore_missing_layers = false, layer_weights = None))]
+    #[pyo3(signature = (query, layers, limit = 10, *, contexts = None, context_groups = None, ignore_missing_layers = false, layer_weights = None))]
     #[allow(clippy::too_many_arguments)]
     fn complete(
         &self,
@@ -1582,14 +1725,21 @@ impl Namespace {
         layers: Vec<String>,
         limit: usize,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
         ignore_missing_layers: bool,
         layer_weights: Option<Vec<f64>>,
     ) -> PyResult<Vec<Suggestion>> {
-        let options = layered_options(limit, contexts, ignore_missing_layers, layer_weights);
+        let options = layered_options(
+            limit,
+            contexts,
+            context_groups,
+            ignore_missing_layers,
+            layer_weights,
+        );
         ns_complete(py, &self.0, query, layers, options)
     }
 
-    #[pyo3(signature = (query, layers, limit = 10, *, contexts = None, ignore_missing_layers = false, layer_weights = None))]
+    #[pyo3(signature = (query, layers, limit = 10, *, contexts = None, context_groups = None, ignore_missing_layers = false, layer_weights = None))]
     #[allow(clippy::too_many_arguments)]
     fn complete_aliases(
         &self,
@@ -1598,14 +1748,21 @@ impl Namespace {
         layers: Vec<String>,
         limit: usize,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
         ignore_missing_layers: bool,
         layer_weights: Option<Vec<f64>>,
     ) -> PyResult<Vec<AliasSuggestion>> {
-        let options = layered_options(limit, contexts, ignore_missing_layers, layer_weights);
+        let options = layered_options(
+            limit,
+            contexts,
+            context_groups,
+            ignore_missing_layers,
+            layer_weights,
+        );
         ns_complete_aliases(py, &self.0, query, layers, options)
     }
 
-    #[pyo3(signature = (vector, layers, limit = 10, *, contexts = None, ignore_missing_layers = false, layer_weights = None))]
+    #[pyo3(signature = (vector, layers, limit = 10, *, contexts = None, context_groups = None, ignore_missing_layers = false, layer_weights = None))]
     #[allow(clippy::too_many_arguments)]
     fn vector_search(
         &self,
@@ -1614,14 +1771,21 @@ impl Namespace {
         layers: Vec<String>,
         limit: usize,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
         ignore_missing_layers: bool,
         layer_weights: Option<Vec<f64>>,
     ) -> PyResult<Vec<Suggestion>> {
-        let options = layered_options(limit, contexts, ignore_missing_layers, layer_weights);
+        let options = layered_options(
+            limit,
+            contexts,
+            context_groups,
+            ignore_missing_layers,
+            layer_weights,
+        );
         ns_vector_search(py, &self.0, vector, layers, options)
     }
 
-    #[pyo3(signature = (text, vector, layers, limit = 10, *, fusion = "rrf", rrf_k = 60.0, semantic_weight = 0.5, candidates = None, contexts = None, ignore_missing_layers = false, layer_weights = None))]
+    #[pyo3(signature = (text, vector, layers, limit = 10, *, fusion = "rrf", rrf_k = 60.0, semantic_weight = 0.5, candidates = None, contexts = None, context_groups = None, ignore_missing_layers = false, layer_weights = None))]
     #[allow(clippy::too_many_arguments)]
     fn hybrid_search(
         &self,
@@ -1635,12 +1799,20 @@ impl Namespace {
         semantic_weight: f64,
         candidates: Option<usize>,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
         ignore_missing_layers: bool,
         layer_weights: Option<Vec<f64>>,
     ) -> PyResult<Vec<HybridSuggestion>> {
-        let options = hybrid_options(fusion, rrf_k, semantic_weight, candidates, contexts)?
-            .ignore_missing_layers(ignore_missing_layers)
-            .layer_weights(layer_weights.unwrap_or_default());
+        let options = hybrid_options(
+            fusion,
+            rrf_k,
+            semantic_weight,
+            candidates,
+            contexts,
+            context_groups,
+        )?
+        .ignore_missing_layers(ignore_missing_layers)
+        .layer_weights(layer_weights.unwrap_or_default());
         ns_hybrid_search(py, &self.0, text, vector, layers, limit, options)
     }
 
@@ -3013,7 +3185,7 @@ impl Collection {
     /// `layers` are collections searched on top of this one, later ones overriding per document id;
     /// `vector` is an embedding of the query, for results ranked by meaning as well. A layer that
     /// does not exist raises `LayerNotFoundError` unless `ignore_missing_layers`.
-    #[pyo3(signature = (query, limit = 10, *, aliases = false, layers = None, contexts = None, vector = None, ignore_missing_layers = false, layer_weights = None))]
+    #[pyo3(signature = (query, limit = 10, *, aliases = false, layers = None, contexts = None, context_groups = None, vector = None, ignore_missing_layers = false, layer_weights = None, explain = false))]
     #[allow(clippy::too_many_arguments)]
     fn complete(
         &self,
@@ -3023,9 +3195,11 @@ impl Collection {
         aliases: bool,
         layers: Option<Vec<String>>,
         contexts: Option<Vec<String>>,
+        context_groups: Option<Vec<Vec<String>>>,
         vector: Option<&Bound<'_, PyAny>>,
         ignore_missing_layers: bool,
         layer_weights: Option<Vec<f64>>,
+        explain: bool,
     ) -> PyResult<Vec<Suggestion>> {
         let vector = vector.map(|v| query_vector(py, v)).transpose()?;
         let options = completype_rs::Query::default()
@@ -3033,9 +3207,11 @@ impl Collection {
             .aliases(aliases)
             .layers(layers.unwrap_or_default())
             .contexts(contexts.unwrap_or_default())
+            .context_groups(context_groups.unwrap_or_default())
             .ignore_missing_layers(ignore_missing_layers)
             .layer_weights(layer_weights.unwrap_or_default())
-            .vector(vector);
+            .vector(vector)
+            .explain(explain);
         let hits = py
             .detach(|| self.0.complete(query, &options))
             .map_err(to_py_err)?;
@@ -3048,6 +3224,7 @@ impl Collection {
                     score: c.score,
                     kind: match_kind(py, c.kind)?,
                     layer: Some(c.collection),
+                    details: c.details.map(|d| MatchDetails::from(py, d)).transpose()?,
                 })
             })
             .collect()
@@ -3115,6 +3292,8 @@ fn completype(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<NamespaceChanges>()?;
     m.add_class::<Ingestor>()?;
     m.add_class::<Suggestion>()?;
+    m.add_class::<MatchDetails>()?;
+    m.add_class::<WordMatch>()?;
     m.add_class::<AliasSuggestion>()?;
     m.add_class::<HybridSuggestion>()?;
     m.add_function(wrap_pyfunction!(key_id, m)?)?;

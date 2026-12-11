@@ -149,9 +149,9 @@ with less memory and time because no text is tokenised, lowercased or interned a
 6. **Suggestions** read each result's text in place and mark the matched ranges: word prefixes, then
    corrections within the edit distance, then words that spell out run-together input.
 
-**Context filters.** A request with `contexts` builds a bitset of the documents tagged with any of them and
-applies it next to the live masks, so scans continue past excluded documents. Filtered requests bypass the
-short-query and recursion caches.
+**Context filters.** A request with `contexts` builds a bitset of the documents tagged with any of them,
+intersects it with one bitset per entry of `context_groups`, and applies it next to the live masks, so
+scans continue past excluded documents. Filtered requests bypass the short-query and recursion caches.
 
 Layered searches (`Engine`) run each layer with an overfetch, let later layers override earlier ones per
 id, and merge by the same order.
