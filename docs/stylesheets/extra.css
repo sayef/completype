@@ -371,3 +371,29 @@ body {
 .md-footer-meta {
   font-size: 0.65rem;
 }
+
+/* Benchmark charts: static SVGs from bench/charts/build.py, one per theme. */
+.md-typeset .cp-chart {
+  margin: 1.2em 0 0.6em;
+}
+
+.md-typeset .cp-chart a {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.md-typeset .cp-chart img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.md-typeset .cp-chart a.cp-chart__dark,
+[data-md-color-scheme="slate"] .md-typeset .cp-chart a.cp-chart__light {
+  display: none;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .cp-chart a.cp-chart__dark {
+  display: block;
+}
