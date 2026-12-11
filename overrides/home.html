@@ -7,14 +7,14 @@
     <div class="cp-wrap cp-hero__grid">
       <div class="cp-hero__text">
         <h1>
-          <span class="cp-sr">Autocompletion as a library.</span>
-          <span class="cp-typed" aria-hidden="true" data-cp-claims='[["Autocompletion as a l", "ibrary."], ["Your database is a b", "ucket."], ["0.15 ms at the m", "edian."], ["40 million titles in 3", ".1 GB."], ["Typos forgiven, r", "anks kept."]]'>
-            <span class="cp-typed__head">Autocompletion as a l</span><span class="cp-caret"></span><mark class="cp-typed__tail">ibrary.</mark>
+          <span class="cp-sr">Search as a library.</span>
+          <span class="cp-typed" aria-hidden="true" data-cp-claims='[["Search as a l", "ibrary."], ["Your database is a b", "ucket."], ["0.15 ms at the m", "edian."], ["Typos forgiven, r", "anks kept."], ["Full text and vectors, t", "oo."]]'>
+            <span class="cp-typed__head">Search as a l</span><span class="cp-caret"></span><mark class="cp-typed__tail">ibrary.</mark>
           </span>
         </h1>
-        <p class="cp-lede">An embedded engine for Rust and Python whose database is a bucket. Every process reads the
-          index straight from storage and ranks exact, prefix, infix, abbreviation and misspelt matches together,
-          in a fraction of a millisecond. No cluster, no server.</p>
+        <p class="cp-lede">An embedded engine for Rust and Python: autocompletion, vector and hybrid search, and
+          full-text search, inside your process. Completions are served from a bucket that every process reads
+          straight from storage, in a fraction of a millisecond. No cluster, no server.</p>
         <div class="cp-actions">
           <a class="cp-btn cp-btn--solid" href="{{ 'getting-started/' | url }}">Get started</a>
           <a class="cp-btn" href="https://github.com/sayef/completype">View on GitHub</a>
@@ -37,6 +37,33 @@
       <div><dt>best ranking</dt><dd>19 of 20</dd><p>comparisons with tantivy, Typesense and Meilisearch</p></div>
     </dl>
     <p class="cp-note">Measured on one laptop; see <a href="{{ 'benchmarks/' | url }}">Benchmarks</a> for every table and caveat.</p>
+  </section>
+
+  <section class="cp-section">
+    <div class="cp-wrap">
+      <h2>Three kinds of search, one library.</h2>
+      <p class="cp-sub">The box, the meaning and the results page: each one runs in your process, in Rust or Python.</p>
+      <div class="cp-pillars">
+        <a class="cp-pillar" href="{{ 'guides/completion/' | url }}">
+          <h3>Autocompletion</h3>
+          <p>Exact, prefix, infix, abbreviation, misspelt and run-together matches, ranked together with
+            popularity, from a database in a bucket.</p>
+          <span class="cp-pillar__fact">0.15 ms at the median</span>
+        </a>
+        <a class="cp-pillar" href="{{ 'guides/semantic-hybrid/' | url }}">
+          <h3>Vector and hybrid search</h3>
+          <p>Embeddings from any model, quantised to 4 bits a dimension and searched with deleted and filtered
+            documents masked out. Hybrid search fuses them with lexical completion.</p>
+          <span class="cp-pillar__fact">bring your own model</span>
+        </a>
+        <a class="cp-pillar" href="{{ 'guides/full-text-search/' | url }}">
+          <h3>Full-text search <em class="cp-pillar__tag">experimental</em></h3>
+          <p>BM25 over compressed, memory-mapped segments, with typo tolerance, phrases, fields, filters and
+            stemming, for the results page behind the box.</p>
+          <span class="cp-pillar__fact">ahead of tantivy at p50 and p99</span>
+        </a>
+      </div>
+    </div>
   </section>
 
   <section class="cp-section">
@@ -172,9 +199,10 @@ engine.complete(&amp;[<span class="s">"songs"</span>], <span class="s">"danc"</s
       <details>
         <summary>How is it different from Elasticsearch, Typesense or Meilisearch?</summary>
         <p>Those are search servers for documents with many fields, filters and facets, and every query crosses
-          the network. completype does autocompletion inside your process, and its experimental
-          <a href="{{ 'guides/full-text-search/' | url }}">full-text search</a> covers results pages that need
-          no facets. Many applications use both: a search server for the results page, completype for the box.</p>
+          the network. completype runs inside your process: autocompletion and vector search from a bucket,
+          and experimental <a href="{{ 'guides/full-text-search/' | url }}">full-text search</a> for results
+          pages that need no facets. If you need facets, use a search server for the results page and
+          completype for the box.</p>
       </details>
       <details>
         <summary>How do several writers avoid conflicts without a server?</summary>

@@ -84,8 +84,8 @@ def logo():
     )
 
 
-TAGLINE = "Serverless autocompletion for Rust and Python"
-KINDS = ["exact", "prefix", "infix", "abbreviation", "spelling", "decomposition", "semantic"]
+TAGLINE = "Autocompletion, vector and full-text search"
+KINDS = ["prefix", "typo-tolerant", "semantic", "hybrid", "BM25", "serverless"]
 
 if __name__ == "__main__":
     (OUT / "logo.svg").write_text(svg(128, 128, logo(), "completype"))

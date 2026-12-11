@@ -8,6 +8,7 @@ hide:
 
 # completype
 
-Serverless autocompletion for Rust and Python. completype is an embedded engine whose database is a bucket:
-every process reads the index straight from storage and ranks exact, prefix, infix, abbreviation,
-spelling-tolerant, word-decomposing and semantic matches together, in a fraction of a millisecond.
+Autocompletion, vector and hybrid search, and full-text search for Rust and Python. completype is an
+embedded engine whose database is a bucket: every process reads the index straight from storage and ranks
+exact, prefix, infix, abbreviation, spelling-tolerant, word-decomposing and semantic matches together, in a
+fraction of a millisecond. Experimental full-text search covers the results page behind the box.
