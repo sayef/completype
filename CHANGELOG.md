@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.6](https://github.com/sayef/completype/compare/v0.2.5...v0.2.6) - 2026-12-11
+
 ### Added
 
 - `completype-fts` is published on crates.io, released with completype at the same version: embedded
