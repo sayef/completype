@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `explain=True` on `Collection.complete` (`Query::explain` in Rust) attaches `MatchDetails` to each
+  suggestion: which query words met which document words, with edits and prefixes, the words left
+  unmatched, and the lexical and semantic scores before fusion.
+- `context_groups` on every search and on `Collection.complete`: a document must carry at least one
+  context from each group, so groups combine with AND while contexts within a group combine with OR.
+
 ## [0.2.6](https://github.com/sayef/completype/compare/v0.2.5...v0.2.6) - 2026-12-11
 
 ### Added
