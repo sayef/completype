@@ -36,6 +36,34 @@ def test_a_collection_adds_completes_and_deletes():
     assert stats["sync_error"] is None
 
 
+
+def test_explain_reports_the_words_that_met_and_those_left_over():
+    orgs = completype.Client().get_or_create_collection("orgs")
+    orgs.add([
+        {"id": "novo", "text": "Novo Nordisk"},
+        {"id": "fund", "text": "Novo Nordisk Foundation"},
+    ])
+    hits = orgs.complete("novo nordsk", explain=True)
+    assert ids(hits) == ["novo", "fund"]
+    novo, fund = (h.details for h in hits)
+    assert novo.unmatched == [] and fund.unmatched == ["Foundation"]
+    assert [(w.query, w.word, w.edits) for w in novo.words] == [("novo", "Novo", 0), ("nordsk", "Nordisk", 1)]
+    assert novo.edits == 1 and novo.lexical_score == hits[0].score and novo.semantic_score is None
+    assert orgs.complete("novo")[0].details is None
+
+
+def test_context_groups_each_need_one_of_their_contexts():
+    names = completype.Client().get_or_create_collection("names")
+    names.add([
+        {"id": "p1", "text": "Kader Person", "contexts": ["type=person", "coll=a"]},
+        {"id": "p2", "text": "Kader Other", "contexts": ["type=person", "coll=b"]},
+        {"id": "o1", "text": "Kader Org", "contexts": ["type=org", "coll=a"]},
+    ])
+    found = lambda **options: sorted(ids(names.complete("kader", **options)))
+    assert found(context_groups=[["type=person"], ["coll=a"]]) == ["p1"]
+    assert found(context_groups=[["type=person"], ["coll=a", "coll=b"]]) == ["p1", "p2"]
+    assert found(contexts=["coll=b"], context_groups=[["type=org"]]) == []
+
 def test_collections_are_named_persisted_and_layered(tmp_path):
     url = str(tmp_path / "db")
     db = completype.Client(url, sync_every=None)

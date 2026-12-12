@@ -36,6 +36,8 @@ pub struct HybridOptions {
     pub candidates: Option<usize>,
     /// Only documents tagged with any of these contexts; empty means all documents.
     pub contexts: Vec<String>,
+    /// Only documents tagged with one context of each group, on top of `contexts`.
+    pub context_groups: Vec<Vec<String>>,
     /// In layered searches, search a layer whose index does not exist as empty instead of failing.
     pub ignore_missing_layers: bool,
     /// In layered searches, multipliers for each layer's scores, in layer order; missing ones are 1.
@@ -63,6 +65,19 @@ impl HybridOptions {
         self
     }
 
+    /// Groups of contexts a document must each hold one of; see [`crate::SearchOptions::context_groups`].
+    pub fn context_groups<G, S>(mut self, groups: impl IntoIterator<Item = G>) -> Self
+    where
+        G: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.context_groups = groups
+            .into_iter()
+            .map(|g| g.into_iter().map(Into::into).collect())
+            .collect();
+        self
+    }
+
     pub fn layer_weights(mut self, weights: impl IntoIterator<Item = f64>) -> Self {
         self.layer_weights = weights.into_iter().collect();
         self
@@ -71,6 +86,7 @@ impl HybridOptions {
     pub(crate) fn search_options(&self, limit: usize) -> crate::SearchOptions {
         crate::SearchOptions::new(self.candidate_count(limit))
             .contexts(self.contexts.clone())
+            .context_groups(self.context_groups.clone())
             .ignore_missing_layers(self.ignore_missing_layers)
             .layer_weights(self.layer_weights.iter().copied())
     }
