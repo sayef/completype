@@ -1,4 +1,4 @@
-"""Full-text search: BM25, filters, stemming and typo tolerance, in a directory or a completype database."""
+"""Full-text search: BM25, filters, stemming and typo tolerance."""
 
 from .completype import fts as _fts
 

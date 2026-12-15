@@ -131,54 +131,42 @@ to an index of short texts and double one of long texts.
 
 ## In a database
 
-`Index.in_database` keeps a full-text index in a completype [database](configuration.md#database-options), on local disk or in
-a bucket, beside its completion indexes. It takes the same settings as `Index.open`, and they must match the
-index's first commit.
+A full-text collection keeps an index in a completype database, on local disk or in a bucket, beside
+completion collections. It is a [collection](collections.md) like any other: the same client, namespaces,
+writes, syncing and optimizing. `kind="full_text"` creates one, with the analysis settings of `Index.open`,
+which stay fixed from then on.
 
 ```python
 import completype
 from completype import fts
 
-db = completype.Database("s3://my-bucket/catalog")
-statements = fts.Index.in_database(db, "statements", language="english", positions=True)
+client = completype.Client("s3://my-bucket/catalog")
+entities = client.get_or_create_collection("entities")
+statements = client.get_or_create_collection("statements", kind="full_text", language="english", positions=True)
 
-with statements.writer() as w:
-    w.add("s1", {"body": "Ada Lovelace wrote the first program"}, keywords={"source": "wiki"})
-
-statements.sync()
+entities.add([{"id": "ada", "text": "Ada Lovelace", "popularity": 0.9}])
+statements.add([
+    {"id": "s1", "text": {"body": "Ada Lovelace wrote the first program"}, "keywords": {"source": "wiki"}},
+    {"id": "s2", "text": {"body": "Ada Lovelace was born in London"}, "stored": {"year": 1815}},
+])
 hits = statements.search("first program", filter=fts.Filter.keyword("source", "wiki"))
 ```
 
-- **Writers.** Any number of processes write at once. Each commit adds one segment, a newer document
-  replaces an older one with the same id, and deletes are recorded in the new segment, so concurrent
-  commits rebase instead of conflicting.
-- **Readers.** `sync()` loads the latest version, downloading only segments it has not seen; `reader()` and
-  `search()` use the version last loaded. Call `sync()` on a timer, or before searching, as freshness
-  requires. `Database(url, cache_dir=...)` keeps downloaded segments on disk and memory-maps them.
-- **One commit for both kinds.** `writer.stage(txn)` moves a writer's changes into a completype
-  `Transaction`, so entities and their statements commit as one version:
-
-```python
-txn = db.begin()
-txn.append("entities", [{"id": 1, "text": "Ada Lovelace", "popularity": 0.9}])
-writer = statements.writer()
-writer.add("s2", {"body": "Ada Lovelace was born in London"})
-writer.stage(txn)
-txn.commit()
-```
-
-- **Compaction.** `compact()` merges the index's segments, by default into one; `fanout`, `max_segments`
-  and `max_hidden_fraction` select a tiered merge as for completion indexes. Run it from one process, such
-  as a scheduled job. `Database.cleanup` later removes the files no retained version uses.
-
-Completion replicas and collections skip full-text indexes, and a completion index never takes full-text
-segments, or the other way round.
+- **Writes.** `add` takes dicts with `id` and the `text`, `keywords`, `numbers` and `stored` of
+  `Writer.add`; `delete` takes ids. Writes to one namespace share commits with each other and with
+  completion collections, and any number of processes write at once.
+- **Reads.** `search`, `get` and `reader()` use the version the client last synced, which it keeps current
+  in the background, as for completion collections.
+- **Reopening.** `client.text_collection(name)` opens an existing one with the settings it was created
+  with; `client.collection(name)` opens only completion collections.
+- **Optimizing.** As for any collection, `optimize="auto"` merges segments after writes, and
+  `optimize()` merges now.
 
 ## Rust
 
 ```sh
-cargo add completype-fts
-cargo add completype-fts --features aws-credentials,gcp,azure   # in a database on S3, GCS or Azure
+cargo add completype-fts                     # indexes in a directory
+cargo add completype --features fts          # full-text collections in a database
 ```
 
 ```rust
@@ -210,29 +198,22 @@ let payloads = reader.documents(&hits);
 `Index::with_stop_words`, `with_positions` and `with_reordering` set the other options; the
 [API reference](https://docs.rs/completype-fts) lists them.
 
-In a database, `Index::new()` holds the settings without a directory. `index.batch()` collects changes,
-`Batch::stage` adds them to a `completype_store::Transaction`, and `Replica` keeps a reader on the latest
-version:
+In a database, a full-text collection takes an `Index::new()` holding its settings:
 
 ```rust
-use completype_fts::{Index, Replica};
-use completype_store::{Database, Store};
+use completype::fts::{Analyzer, Document, Index, Language, Query};
+use completype::{connect, ConnectOptions, Optimize};
 
-let database = Database::new(Store::open("s3://my-bucket/catalog").await?);
-let settings = Index::new();
-let mut batch = settings.batch();
-batch.add("s1", "Ada Lovelace wrote the first program");
-let mut txn = database.begin().await?;
-batch.stage(&mut txn, "default", "statements")?;
-txn.commit().await?;
-
-let replica = Replica::new(database, settings, "default", "statements");
-replica.sync().await?;
-let hits = replica.reader().search("first program", 10);
+let client = connect("s3://my-bucket/catalog", ConnectOptions::default()).await?;
+let settings = Index::new().with_analyzer(Analyzer::default().stem(Language::English));
+let statements = client
+    .get_or_create_text_collection("statements", settings, Optimize::default())
+    .await?;
+statements
+    .add([("s1", Document::new().text("body", "Ada Lovelace wrote the first program"))])
+    .await?;
+let hits = statements.query(&Query::new("first program").limit(10));
 ```
-
-With `completype`, `Transaction::inner_mut` gives the transaction to stage into, so completion and full-text
-changes commit together, and `Database::inner` gives the database to read.
 
 ## Performance
 

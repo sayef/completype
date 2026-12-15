@@ -11,12 +11,19 @@ All notable changes to this project are documented here. The format follows
 - `completype-store`, a new crate holding the storage layer: `Store`, `Database`, `Transaction`,
   cleanup and leases, independent of the segment format through its `SegmentData` and `Load` traits.
   completype uses it unchanged, and completype-fts commits to the same databases.
-- Full-text indexes in a database: `Index::new`, `Index::batch`, `Batch::stage`, `Index::load`,
-  `Index::compact` and `Replica` in `completype-fts` (feature `store`), and `Index.in_database`,
-  `Index.sync`, `Index.compact` and `Writer.stage` in `completype.fts`. Any number of writers commit at
-  once, and one transaction can commit completion and full-text changes together.
-- Each index records its segment format as `kind` metadata; completion replicas and collections skip
-  full-text indexes, and an index never takes segments of another format.
+- Full-text collections, beside completion collections in the same database: in Python,
+  `create_collection(name, kind="full_text", language=..., positions=...)` returns a `TextCollection`
+  with `add`, `delete`, `search`, `get`, `reader`, `optimize` and `stats`, and `text_collection(name)`
+  reopens one; `AsyncTextCollection` is its asyncio counterpart. In Rust, the `fts` feature adds
+  `create_text_collection`, `get_or_create_text_collection`, `text_collection` and `TextCollection`, and
+  re-exports completype-fts as `completype::fts`. Writes share commits with completion collections, and
+  one sync keeps both kinds current.
+- `Replica` and `Engine` serve full-text indexes too: `Namespace::text` and `Namespace::text_names`.
+- The building blocks in `completype-fts` (feature `store`): `Index::new`, `Index::batch`,
+  `Batch::stage`, `Index::load`, `Index::compact`, `Index::metadata`, `Index::from_entry`, `Loaded` and
+  `Replica`.
+- Each index records its segment format as `kind` metadata, and an index never takes segments of another
+  format.
 
 ### Changed
 

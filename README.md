@@ -64,7 +64,8 @@ pip install completype                                      # Python 3.11+, ever
 cargo add completype --features store                       # Rust: databases on local disk and in memory
 cargo add completype --features aws-credentials,gcp,azure   # plus S3, GCS and Azure
 cargo install completype-cli                                # the completype command
-cargo add completype-fts                                    # Rust: full-text search
+cargo add completype --features fts                         # Rust: plus full-text collections
+cargo add completype-fts                                    # Rust: full-text search in a directory
 ```
 
 The Python wheel is abi3 for CPython 3.11+ and releases the GIL while it searches and builds. The Rust

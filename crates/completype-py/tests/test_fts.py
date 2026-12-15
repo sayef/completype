@@ -226,63 +226,69 @@ def test_searches_run_in_parallel_threads(shop):
     assert results == [["sku-1"]] * 8
 
 
+
 @pytest.fixture(params=["local", "memory"])
-def database(request, tmp_path):
-    url = str(tmp_path / "db") if request.param == "local" else f"memory:///fts-{id(tmp_path)}"
-    return completype.Database(url)
+def url(request, tmp_path):
+    return str(tmp_path / "db") if request.param == "local" else f"memory:///fts-{id(tmp_path)}"
 
 
-def test_an_index_in_a_database_writes_reads_and_syncs(database):
-    index = Index.in_database(database, "statements", language="english")
-    assert index.path is None
-    assert len(index.reader()) == 0
-    with index.writer() as w:
-        w.add("s1", {"body": "Cats are running"}, keywords={"source": "a"})
-        w.add("s2", {"body": "Dogs bark"}, keywords={"source": "b"})
-    assert index.sync() == 1
-    assert ids(index.search("run")) == ["s1"]
+def test_full_text_collections_live_beside_completion_collections(url):
+    client = completype.Client(url, sync_every=None)
+    entities = client.create_collection("entities", optimize="off")
+    statements = client.create_collection("statements", kind="full_text", language="english", optimize="off")
+    assert isinstance(statements, completype.TextCollection) and statements.language == "english"
+    assert client.collections() == ["entities", "statements"]
+    assert statements.search("anything") == []
 
-    with index.writer() as w:
-        w.add("s1", {"body": "Cats sleep"})
-        w.delete("s2")
-    # Searches use the version last loaded until the next sync.
-    assert ids(index.search("bark")) == ["s2"]
-    assert index.sync() == 2 and index.version == 2
-    assert index.search("bark") == []
-    assert ids(index.search("sleeping cats")) == ["s1"]
+    entities.add([{"id": 1, "text": "Ada Lovelace", "popularity": 0.9}])
+    statements.add(
+        [
+            {"id": "s1", "text": {"body": "Ada Lovelace was running the engine"}, "keywords": {"source": "wiki"}},
+            {"id": "s2", "text": "Charles Babbage designed it", "stored": {"year": 1837}},
+        ]
+    )
+    assert ids(statements.search("runs", filter=Filter.keyword("source", "wiki"))) == ["s1"]
+    assert statements.search("babbage")[0].json() == {"year": 1837}
+    assert entities.complete("ada")[0].id == 1
 
-    # Another handle on the same database sees the same index.
-    other = Index.in_database(database, "statements", language="english")
-    assert ids(other.search("cats")) == ["s1"]
-    assert index.compact() == 3
-    index.sync()
-    assert index.reader().segment_count == 1 and len(index.reader()) == 1
+    statements.delete(["s2"])
+    statements.add([{"id": "s1", "text": "Ada Lovelace wrote the first program"}])
+    assert statements.search("babbage") == [] and ids(statements.search("program")) == ["s1"]
+    assert statements.stats()["segments"] == 3
+    statements.optimize()
+    assert statements.stats()["segments"] == 1 and len(statements.reader()) == 1
 
-
-def test_full_text_changes_commit_with_completion_changes(database):
-    index = Index.in_database(database, "statements")
-    w = index.writer()
-    w.add("s1", "Ada Lovelace wrote the first program")
-    txn = database.begin()
-    txn.append("people", [{"id": 1, "text": "Ada Lovelace", "popularity": 0.9}])
-    w.stage(txn)
-    assert txn.commit()["version"] == 1
-    assert ids(index.search("program")) == ["s1"]
-    assert database.open_index("people").complete("ada")[0].id == 1
-
-
-def test_settings_and_formats_cannot_mix(database, tmp_path):
-    index = Index.in_database(database, "statements")
-    with index.writer() as w:
-        w.add("s1", "text")
-    stemmed = Index.in_database(database, "statements", language="english")
+    # Another client reopens it with its settings (memory stores are per client), and each kind
+    # opens only as itself.
+    other = client if url.startswith("memory:") else completype.Client(url, sync_every=None)
+    again = other.text_collection("statements")
+    assert again.language == "english" and ids(again.search("programs")) == ["s1"]
+    assert client.get_or_create_collection("statements", kind="full_text").name == "statements"
     with pytest.raises(completype.InvalidInputError):
-        stemmed.reader()
-    txn = database.begin()
-    txn.append("statements", [{"id": 1, "text": "x", "popularity": 0.5}])
+        client.collection("statements")
     with pytest.raises(completype.InvalidInputError):
-        txn.commit()
+        client.text_collection("entities")
     with pytest.raises(completype.InvalidInputError):
-        Index.open(tmp_path / "dir").sync()
+        client.create_collection("statements", optimize="off")
     with pytest.raises(completype.InvalidInputError):
-        Index.open(tmp_path / "dir").writer().stage(database.begin())
+        client.create_collection("other", language="english")
+    with pytest.raises(completype.InvalidInputError):
+        client.create_collection("other", kind="vector")
+    client.drop_collection("statements")
+    assert client.collections() == ["entities"]
+
+
+def test_full_text_collections_in_namespaces_and_async(tmp_path):
+    import asyncio
+
+    async def main():
+        client = completype.AsyncClient(str(tmp_path / "db"), sync_every=None)
+        ns = client.namespace("tenant")
+        statements = await ns.create_collection("statements", kind="full_text", positions=True)
+        assert isinstance(statements, completype.AsyncTextCollection)
+        await statements.add([{"id": "s1", "text": "the quick brown fox"}, {"id": "s2", "text": "brown quick fox"}])
+        assert ids(statements.search('"quick brown"')) == ["s1"]
+        again = await ns.text_collection("statements")
+        assert (await again.stats())["documents"] == 2
+
+    asyncio.run(main())

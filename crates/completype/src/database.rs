@@ -731,7 +731,7 @@ impl Drop for Follower {
 }
 
 /// A change to one index of an engine namespace; `None` removes it.
-type Update = (String, Option<Arc<Index>>);
+type Update = (String, Option<crate::engine::Published>);
 
 /// Keeps an [`Engine`] on the latest version of a database, loading only segments it lacks and
 /// switching each namespace to its new indexes in one step, one namespace at a time.
@@ -747,6 +747,9 @@ struct ReplicaState {
     /// Segment ids and max_score of each loaded index, by namespace and name.
     loaded: FxHashMap<(String, String), (Vec<String>, f64)>,
     segments: FxHashMap<String, Arc<Segment>>,
+    /// Full-text indexes loaded, by namespace and name.
+    #[cfg(feature = "fts")]
+    texts: FxHashMap<(String, String), completype_fts::Loaded>,
 }
 
 impl Replica {
@@ -837,9 +840,23 @@ impl Replica {
                     .push((name.clone(), None));
             }
         }
+        #[cfg(feature = "fts")]
+        for (namespace, name) in state.texts.keys() {
+            if manifest
+                .index(namespace, name)
+                .is_none_or(|e| e.kind() != completype_fts::FTS)
+            {
+                removed
+                    .entry(namespace.clone())
+                    .or_default()
+                    .push((name.clone(), None));
+            }
+        }
         for (namespace, updates) in removed {
             for (name, _) in &updates {
                 state.loaded.remove(&(namespace.clone(), name.clone()));
+                #[cfg(feature = "fts")]
+                state.texts.remove(&(namespace.clone(), name.clone()));
             }
             engine.update(&namespace, Some(version), updates);
         }
@@ -859,8 +876,28 @@ impl Replica {
                     })
                 })
                 .collect();
+            #[allow(unused_mut)]
+            let mut texts: Vec<Update> = Vec::new();
+            #[cfg(feature = "fts")]
+            for (name, entry) in indexes {
+                if entry.kind() != completype_fts::FTS {
+                    continue;
+                }
+                let key = (namespace.clone(), name.clone());
+                let first = !state.texts.contains_key(&key);
+                let loaded = state.texts.entry(key).or_default();
+                if !first && loaded.is_current(Some(entry)) {
+                    continue;
+                }
+                let settings = completype_fts::Index::from_entry(entry)?;
+                let reader = loaded
+                    .advance(self.database.inner(), &settings, name, Some(entry))
+                    .await?;
+                let published = crate::engine::Published::Text(Arc::new(reader));
+                texts.push((name.clone(), Some(published)));
+            }
             if changed.is_empty() {
-                engine.update(namespace, Some(version), Vec::new());
+                engine.update(namespace, Some(version), texts);
                 continue;
             }
             let mut missing: Vec<SegmentRef> = Vec::new();
@@ -902,8 +939,12 @@ impl Replica {
                         index.clone(),
                     ));
                 }
-                updates.push(((*name).clone(), Some(index)));
+                updates.push((
+                    (*name).clone(),
+                    Some(crate::engine::Published::Completion(index)),
+                ));
             }
+            updates.extend(texts);
             drop(current);
             engine.update(namespace, Some(version), updates);
             for (name, entry) in &changed {

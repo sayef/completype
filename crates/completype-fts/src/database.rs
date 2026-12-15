@@ -12,12 +12,15 @@ use completype_store::{
 use rustc_hash::FxHashMap;
 
 use crate::index::merge_segments;
-use crate::{Analyzer, Document, Index, Reader, Segment, SegmentBuilder};
+use crate::{Analyzer, Document, Index, Reader, Reordering, Segment, SegmentBuilder, StopWords};
 
 /// The [`completype_store::KIND`] of full-text indexes.
 pub const FTS: &str = "fts";
 const ANALYZER: &str = "fts.analyzer";
 const POSITIONS: &str = "fts.positions";
+const STOP_WORDS: &str = "fts.stop_words";
+const FIRST_LETTER_TYPOS: &str = "fts.first_letter_typos";
+const REORDERING: &str = "fts.reordering";
 
 struct Upload {
     bytes: Vec<u8>,
@@ -148,6 +151,54 @@ impl Batch {
 }
 
 impl Index {
+    /// Index metadata recording every setting, so [`Index::from_entry`] restores them.
+    pub fn metadata(&self) -> Vec<(&'static str, String)> {
+        let reordering = match self.reorder {
+            Reordering::Never => "never",
+            Reordering::OnMerge => "on_merge",
+            Reordering::Always => "always",
+        };
+        let mut out = vec![
+            (completype_store::KIND, FTS.to_owned()),
+            (ANALYZER, self.analyzer().to_string()),
+            (POSITIONS, self.positions().to_string()),
+            (FIRST_LETTER_TYPOS, self.first_letter_typos.to_string()),
+            (REORDERING, reordering.to_owned()),
+        ];
+        if let Some(words) = &self.stop_words {
+            out.push((STOP_WORDS, words.words().join("\n")));
+        }
+        out
+    }
+
+    /// The settings `entry` records, with defaults for any it lacks.
+    pub fn from_entry(entry: &IndexEntry) -> Result<Index, Error> {
+        let get = |key: &str| entry.metadata.get(key).map(String::as_str);
+        let mut index = Index::new();
+        if let Some(spec) = get(ANALYZER) {
+            let analyzer = Analyzer::from_spec(spec)
+                .ok_or_else(|| Error::Corrupt(format!("unknown analyzer: {spec}")))?;
+            index = index.with_analyzer(analyzer);
+        }
+        index = index
+            .with_positions(get(POSITIONS) == Some("true"))
+            .with_first_letter_typos(get(FIRST_LETTER_TYPOS) == Some("true"))
+            .with_reordering(match get(REORDERING) {
+                Some("never") => Reordering::Never,
+                Some("always") => Reordering::Always,
+                _ => Reordering::OnMerge,
+            });
+        if let Some(words) = get(STOP_WORDS) {
+            index = index.with_stop_words(StopWords::new(words.lines()));
+        }
+        Ok(index)
+    }
+
+    /// A reader with no documents, searched as these settings search.
+    pub fn empty_reader(&self) -> Reader {
+        self.assemble(Vec::new())
+    }
+
     /// Fails unless `entry` is a full-text index analysed as these settings analyse.
     fn check_entry(&self, entry: &IndexEntry, name: &str) -> Result<(), Error> {
         if entry.segments.is_empty() && entry.kind() == completype_store::COMPLETION {
@@ -307,22 +358,73 @@ fn masks(
     known
 }
 
+/// The segments of one full-text index as last loaded, advanced from one version to the next.
+#[derive(Clone, Default)]
+pub struct Loaded {
+    ids: Vec<String>,
+    segments: Vec<Segment>,
+    masks: Vec<Option<Vec<u64>>>,
+}
+
+impl Loaded {
+    /// Whether `entry` holds exactly the segments loaded.
+    pub fn is_current(&self, entry: Option<&IndexEntry>) -> bool {
+        let refs = entry.map_or(&[][..], |e| e.segments.as_slice());
+        self.ids.iter().eq(refs.iter().map(|r| &r.id))
+    }
+
+    /// Loads `entry` (`None` for a missing index) as named `index`, downloading only segments not
+    /// loaded yet, and returns its reader.
+    pub async fn advance(
+        &mut self,
+        database: &Database,
+        settings: &Index,
+        index: &str,
+        entry: Option<&IndexEntry>,
+    ) -> Result<Reader, Error> {
+        let refs: &[SegmentRef] = match entry {
+            Some(entry) => {
+                settings.check_entry(entry, index)?;
+                &entry.segments
+            }
+            None => &[],
+        };
+        let ids: Vec<String> = refs.iter().map(|r| r.id.clone()).collect();
+        if ids != self.ids {
+            // Appended segments only add deletes to older ones; anything else starts over.
+            let kept = if ids.starts_with(&self.ids) {
+                self.ids.len()
+            } else {
+                0
+            };
+            let mut segments: Vec<Segment> = self.segments[..kept].to_vec();
+            segments.extend(load_all(database, &refs[kept..]).await?);
+            let known = self.masks[..kept].to_vec();
+            let masks = masks(&segments, kept, known);
+            *self = Loaded {
+                ids,
+                segments,
+                masks,
+            };
+        }
+        Ok(settings.assemble(
+            self.segments
+                .iter()
+                .cloned()
+                .zip(self.masks.iter().cloned())
+                .collect(),
+        ))
+    }
+}
+
 /// Keeps a [`Reader`] on the latest version of one full-text index, loading only new segments.
 pub struct Replica {
     database: Database,
     settings: Index,
     namespace: String,
     index: String,
-    state: tokio::sync::Mutex<State>,
+    state: tokio::sync::Mutex<(u64, Loaded)>,
     current: RwLock<Arc<Reader>>,
-}
-
-#[derive(Default)]
-struct State {
-    version: u64,
-    ids: Vec<String>,
-    segments: Vec<Segment>,
-    masks: Vec<Option<Vec<u64>>>,
 }
 
 impl Replica {
@@ -348,56 +450,25 @@ impl Replica {
     }
 
     pub async fn version(&self) -> u64 {
-        self.state.lock().await.version
+        self.state.lock().await.0
     }
 
     /// Loads the latest version; returns it if it is new.
     pub async fn sync(&self) -> Result<Option<u64>, Error> {
         let mut state = self.state.lock().await;
-        let Some(version) = self.database.latest_version_after(state.version).await? else {
+        let Some(version) = self.database.latest_version_after(state.0).await? else {
             return Ok(None);
         };
         let manifest = self.database.manifest(version).await?;
-        let refs: &[SegmentRef] = match manifest.index(&self.namespace, &self.index) {
-            Some(entry) => {
-                self.settings.check_entry(entry, &self.index)?;
-                &entry.segments
-            }
-            None => &[],
-        };
-        let ids: Vec<String> = refs.iter().map(|r| r.id.clone()).collect();
-        if ids != state.ids {
-            // Appended segments only add deletes to older ones; anything else starts over.
-            let kept = if ids.starts_with(&state.ids) {
-                state.ids.len()
-            } else {
-                0
-            };
-            let mut segments: Vec<Segment> = state.segments[..kept].to_vec();
-            segments.extend(load_all(&self.database, &refs[kept..]).await?);
-            let known = if kept > 0 {
-                state.masks[..kept].to_vec()
-            } else {
-                Vec::new()
-            };
-            let masks = masks(&segments, kept, known);
-            let reader = self.settings.assemble(
-                segments
-                    .iter()
-                    .cloned()
-                    .zip(masks.iter().cloned())
-                    .collect(),
-            );
+        let entry = manifest.index(&self.namespace, &self.index);
+        if !state.1.is_current(entry) || state.0 == 0 {
+            let reader = state
+                .1
+                .advance(&self.database, &self.settings, &self.index, entry)
+                .await?;
             *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(reader);
-            *state = State {
-                version,
-                ids,
-                segments,
-                masks,
-            };
-        } else {
-            state.version = version;
         }
+        state.0 = version;
         Ok(Some(version))
     }
 }

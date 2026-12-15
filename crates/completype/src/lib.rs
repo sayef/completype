@@ -62,11 +62,16 @@ mod threads;
 mod trie;
 mod vectors;
 
+#[cfg(feature = "fts")]
+pub use client::TextCollection;
 #[cfg(feature = "store")]
 pub use client::{
     connect, Client, ClientNamespace, Collection, CollectionStats, Completion, ConnectOptions,
     Optimize, Query,
 };
+/// Full-text search, the `completype-fts` crate.
+#[cfg(feature = "fts")]
+pub use completype_fts as fts;
 #[cfg(feature = "store")]
 pub use completype_store::{block_on, BlockingStore, ObjectInfo, Store};
 #[cfg(feature = "store")]

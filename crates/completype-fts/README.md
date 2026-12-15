@@ -8,9 +8,9 @@ database on local disk, S3, GCS or Azure, and is searched inside your process.
 cargo add completype-fts
 ```
 
-The segment format is versioned, and older segments keep opening. With the `store` feature (or `aws`,
-`gcp`, `azure`, `aws-credentials`), `Index::batch`, `Batch::stage`, `Index::load`, `Index::compact` and
-`Replica` keep an index in a database, beside completype's completion indexes.
+The segment format is versioned, and older segments keep opening. For full-text collections in a database,
+beside completion collections, use completype with its `fts` feature. This crate's `store` feature has the
+building blocks underneath: `Index::batch`, `Batch::stage`, `Index::load`, `Index::compact` and `Replica`.
 
 ```rust
 use completype_fts::Index;

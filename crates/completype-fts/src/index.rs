@@ -35,9 +35,9 @@ const MORE_COMMON: u64 = 50;
 pub struct Index {
     dir: PathBuf,
     analyzer: Analyzer,
-    reorder: Reordering,
-    first_letter_typos: bool,
-    stop_words: Option<StopWords>,
+    pub(crate) reorder: Reordering,
+    pub(crate) first_letter_typos: bool,
+    pub(crate) stop_words: Option<StopWords>,
     positions: bool,
 }
 

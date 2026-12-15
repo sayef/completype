@@ -38,7 +38,6 @@ aws-credentials = ["aws", "completype-store/aws-credentials"]
 features = ["store"]
 
 [dev-dependencies]
-completype = { path = "../completype", features = ["store"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [[test]]

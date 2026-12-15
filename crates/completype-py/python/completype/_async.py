@@ -4,7 +4,7 @@ stay synchronous (sub-millisecond). Constructors do not block: storage opens on 
 import asyncio
 import inspect
 
-from .completype import Client, ClientNamespace, Collection, Database, DatabaseNamespace, Engine
+from .completype import Client, ClientNamespace, Collection, Database, DatabaseNamespace, Engine, TextCollection
 
 
 class _Lazy:
@@ -184,6 +184,51 @@ class AsyncCollection:
         return f"Async{self._collection!r}"
 
 
+class AsyncTextCollection:
+    """A `TextCollection` whose writes and storage calls are awaitable; searches stay synchronous."""
+
+    def __init__(self, collection: TextCollection):
+        self._collection = collection
+
+    @property
+    def name(self) -> str:
+        return self._collection.name
+
+    @property
+    def namespace(self) -> str:
+        return self._collection.namespace
+
+    async def add(self, documents):
+        return await asyncio.to_thread(self._collection.add, documents)
+
+    async def delete(self, ids):
+        return await asyncio.to_thread(self._collection.delete, ids)
+
+    async def optimize(self):
+        return await asyncio.to_thread(self._collection.optimize)
+
+    async def stats(self):
+        return await asyncio.to_thread(self._collection.stats)
+
+    def search(self, query, limit=10, **options):
+        return self._collection.search(query, limit, **options)
+
+    def get(self, id):
+        return self._collection.get(id)
+
+    def reader(self):
+        return self._collection.reader()
+
+    def __repr__(self):
+        return f"Async{self._collection!r}"
+
+
+def _wrap(collection):
+    if isinstance(collection, TextCollection):
+        return AsyncTextCollection(collection)
+    return AsyncCollection(collection)
+
+
 class AsyncClient(_Lazy):
     """A `Client` whose storage calls are awaitable: `AsyncClient(url, ...)` takes `Client`'s arguments."""
 
@@ -207,11 +252,14 @@ class AsyncClient(_Lazy):
     async def collection(self, name):
         return AsyncCollection(await self._call("collection", name))
 
+    async def text_collection(self, name):
+        return AsyncTextCollection(await self._call("text_collection", name))
+
     async def create_collection(self, name, **settings):
-        return AsyncCollection(await self._call("create_collection", name, **settings))
+        return _wrap(await self._call("create_collection", name, **settings))
 
     async def get_or_create_collection(self, name, **settings):
-        return AsyncCollection(await self._call("get_or_create_collection", name, **settings))
+        return _wrap(await self._call("get_or_create_collection", name, **settings))
 
     async def drop_collection(self, name):
         return await self._call("drop_collection", name)
@@ -236,11 +284,14 @@ class AsyncClientNamespace:
     async def collection(self, name):
         return AsyncCollection(await self._call("collection", name))
 
+    async def text_collection(self, name):
+        return AsyncTextCollection(await self._call("text_collection", name))
+
     async def create_collection(self, name, **settings):
-        return AsyncCollection(await self._call("create_collection", name, **settings))
+        return _wrap(await self._call("create_collection", name, **settings))
 
     async def get_or_create_collection(self, name, **settings):
-        return AsyncCollection(await self._call("get_or_create_collection", name, **settings))
+        return _wrap(await self._call("get_or_create_collection", name, **settings))
 
     async def drop_collection(self, name):
         return await self._call("drop_collection", name)

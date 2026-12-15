@@ -20,6 +20,11 @@ use crate::{
 };
 use completype_store::block_on;
 
+#[cfg(feature = "fts")]
+mod text;
+#[cfg(feature = "fts")]
+pub use text::TextCollection;
+
 /// How a client connects and follows its database.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -81,6 +86,14 @@ impl Default for Optimize {
 }
 
 impl Optimize {
+    /// The policy of an explicit optimize: this one's, or the default when off.
+    fn policy(&self) -> CompactionPolicy {
+        match self {
+            Optimize::Auto { policy, .. } => policy.clone(),
+            Optimize::Off => CompactionPolicy::default(),
+        }
+    }
+
     fn to_json(&self) -> Value {
         match self {
             Self::Off => json!({"optimize": "off"}),
@@ -231,8 +244,23 @@ struct Group {
 
 struct Pending {
     collection: String,
-    segment: crate::Segment,
+    change: Change,
     done: futures::channel::oneshot::Sender<Result<u64, Error>>,
+}
+
+/// One write's changes to one collection.
+enum Change {
+    Completion(Box<crate::Segment>),
+    #[cfg(feature = "fts")]
+    Text(Box<completype_fts::Batch>),
+}
+
+/// The segment format of a collection, and what compacting it needs.
+#[derive(Clone)]
+enum Format {
+    Completion,
+    #[cfg(feature = "fts")]
+    Text(Box<completype_fts::Index>),
 }
 
 /// Most writes folded into one commit.
@@ -255,7 +283,15 @@ async fn commit_groups(inner: Arc<Inner>, namespace: String) {
         let result = async {
             let mut txn = inner.database.namespace(&namespace)?.begin().await?;
             for pending in batch {
-                txn.append(&pending.collection, pending.segment);
+                match pending.change {
+                    Change::Completion(segment) => {
+                        txn.append(&pending.collection, *segment);
+                    }
+                    #[cfg(feature = "fts")]
+                    Change::Text(batch) => {
+                        batch.stage(txn.inner_mut(), &namespace, &pending.collection)?;
+                    }
+                }
                 done.push(pending.done);
             }
             let version = txn.commit().await?.version;
@@ -354,12 +390,105 @@ impl Inner {
             .ok();
     }
 
-    async fn settings(&self, namespace: &str, name: &str) -> Result<Option<Optimize>, Error> {
-        Ok(settings(&self.database.latest().await?, namespace, name))
+    /// Queues `change` for the namespace's next commit; returns the version it landed in.
+    async fn enqueue(
+        self: &Arc<Self>,
+        namespace: &str,
+        collection: &str,
+        change: Change,
+    ) -> Result<u64, Error> {
+        validate_name("namespace", namespace)?;
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let start = {
+            let mut groups = self.groups.lock().unwrap_or_else(|e| e.into_inner());
+            let group = groups.entry(namespace.to_owned()).or_default();
+            group.queue.push(Pending {
+                collection: collection.to_owned(),
+                change,
+                done: sender,
+            });
+            let pid = std::process::id();
+            group.committer.replace(pid) != Some(pid)
+        };
+        if start {
+            // Spawned, so a caller that stops waiting cannot strand the writes queued behind it.
+            completype_store::spawn(commit_groups(self.clone(), namespace.to_owned()));
+        }
+        receiver
+            .await
+            .map_err(|_| Error::Conflict("the commit task stopped".into()))?
+    }
+
+    /// Compacts a collection until nothing is due; returns the new version if anything was merged.
+    async fn compact(
+        &self,
+        key: &(String, String),
+        format: &Format,
+        policy: &CompactionPolicy,
+    ) -> Result<Option<u64>, Error> {
+        let compacted = match format {
+            Format::Completion => {
+                let namespace = self.database.namespace(&key.0)?;
+                namespace.compact_all(&key.1, policy).await?
+            }
+            #[cfg(feature = "fts")]
+            Format::Text(settings) => {
+                settings
+                    .compact_all(self.database.inner(), &key.0, &key.1, policy)
+                    .await?
+            }
+        };
+        if compacted.is_some() {
+            self.sync().await?;
+        }
+        Ok(compacted.map(|m| m.version))
+    }
+
+    /// Compacts in the background when `optimize` says one is due.
+    fn optimize_soon(self: &Arc<Self>, key: (String, String), format: Format, optimize: &Optimize) {
+        let Optimize::Auto {
+            policy,
+            min_interval,
+        } = optimize
+        else {
+            return;
+        };
+        {
+            let mut state = self.state();
+            if state
+                .optimizing
+                .get(&key)
+                .is_some_and(|at| at.elapsed() < *min_interval)
+            {
+                return;
+            }
+            state.optimizing.insert(key.clone(), Instant::now());
+        }
+        let (inner, policy) = (self.clone(), policy.clone());
+        std::thread::Builder::new()
+            .name("completype-optimize".into())
+            .spawn(move || {
+                let result = block_on(inner.compact(&key, &format, &policy));
+                let mut state = inner.state();
+                match result {
+                    Ok(_) => state.optimize_errors.remove(&key),
+                    Err(e) => state.optimize_errors.insert(key, e.to_string()),
+                };
+            })
+            .ok();
     }
 }
 
-/// Completion indexes of `namespace`, sorted.
+/// Whether this build serves indexes of `kind` as collections.
+fn served(kind: &str) -> bool {
+    #[cfg(feature = "fts")]
+    if kind == completype_fts::FTS {
+        return true;
+    }
+    kind == completype_store::COMPLETION
+}
+
+/// Collections of `namespace`, of every kind this build serves, sorted.
 fn collection_names(manifest: &Manifest, namespace: &str) -> Vec<String> {
     manifest
         .index_names(namespace)
@@ -367,23 +496,26 @@ fn collection_names(manifest: &Manifest, namespace: &str) -> Vec<String> {
         .filter(|n| {
             manifest
                 .index(namespace, n)
-                .is_some_and(|e| e.kind() == completype_store::COMPLETION)
+                .is_some_and(|e| served(e.kind()))
         })
         .collect()
 }
 
-/// A collection's settings, if the collection exists.
-fn settings(manifest: &Manifest, namespace: &str, name: &str) -> Option<Optimize> {
+/// The collection's settings, from its index metadata.
+fn optimize_of(entry: &crate::database::IndexEntry) -> Optimize {
     let parse = |raw: &str| Optimize::from_json(&serde_json::from_str(raw).unwrap_or(Value::Null));
-    let entry = manifest.index(namespace, name);
     entry
+        .metadata
+        .get(SETTINGS)
+        .map_or_else(Optimize::default, |raw| parse(raw))
+}
+
+/// A completion collection's settings, if the collection exists.
+fn settings(manifest: &Manifest, namespace: &str, name: &str) -> Option<Optimize> {
+    manifest
+        .index(namespace, name)
         .filter(|e| e.kind() == completype_store::COMPLETION)
-        .map(|entry| {
-            entry
-                .metadata
-                .get(SETTINGS)
-                .map_or_else(Optimize::default, |raw| parse(raw))
-        })
+        .map(optimize_of)
 }
 
 impl Client {
@@ -474,6 +606,7 @@ impl ClientNamespace {
         let manifest = self.inner.database.latest().await?;
         match settings(&manifest, &self.name, name) {
             Some(optimize) => Ok(self.handle(name, optimize)),
+            None if manifest.index(&self.name, name).is_some() => Err(other_kind(name)),
             None => Err(Error::LayerNotFound {
                 namespace: self.name.clone(),
                 version: manifest.version,
@@ -489,14 +622,27 @@ impl ClientNamespace {
         name: &str,
         optimize: Optimize,
     ) -> Result<Collection, Error> {
-        if self.inner.settings(&self.name, name).await?.is_some() {
+        self.check_absent(name).await?;
+        self.save_settings(name, &optimize).await?;
+        Ok(self.handle(name, optimize))
+    }
+
+    /// Fails if any index of that name exists, of whatever kind.
+    async fn check_absent(&self, name: &str) -> Result<(), Error> {
+        if self
+            .inner
+            .database
+            .latest()
+            .await?
+            .index(&self.name, name)
+            .is_some()
+        {
             return Err(Error::input(format!(
                 "collection {name} already exists in namespace {}",
                 self.name
             )));
         }
-        self.save_settings(name, &optimize).await?;
-        Ok(self.handle(name, optimize))
+        Ok(())
     }
 
     /// The collection of that name, created with `optimize` if it does not exist yet.
@@ -505,8 +651,10 @@ impl ClientNamespace {
         name: &str,
         optimize: Optimize,
     ) -> Result<Collection, Error> {
-        match self.inner.settings(&self.name, name).await? {
+        let manifest = self.inner.database.latest().await?;
+        match settings(&manifest, &self.name, name) {
             Some(existing) => Ok(self.handle(name, existing)),
+            None if manifest.index(&self.name, name).is_some() => Err(other_kind(name)),
             None => {
                 self.save_settings(name, &optimize).await?;
                 Ok(self.handle(name, optimize))
@@ -583,85 +731,26 @@ impl Collection {
         documents: impl IntoIterator<Item = Document>,
         deletes: impl IntoIterator<Item = u64>,
     ) -> Result<u64, Error> {
-        validate_name("namespace", &self.namespace)?;
         let segment =
             crate::Segment::build_with(self.inner.database.build_options(), documents, deletes)?;
-        let (sender, receiver) = futures::channel::oneshot::channel();
-        let start = {
-            let mut groups = self.inner.groups.lock().unwrap_or_else(|e| e.into_inner());
-            let group = groups.entry(self.namespace.clone()).or_default();
-            group.queue.push(Pending {
-                collection: self.name.clone(),
-                segment,
-                done: sender,
-            });
-            let pid = std::process::id();
-            group.committer.replace(pid) != Some(pid)
-        };
-        if start {
-            // Spawned, so a caller that stops waiting cannot strand the writes queued behind it.
-            completype_store::spawn(commit_groups(self.inner.clone(), self.namespace.clone()));
-        }
-        let version = receiver
-            .await
-            .map_err(|_| Error::Conflict("the commit task stopped".into()))??;
-        self.optimize_soon();
+        let version = self
+            .inner
+            .enqueue(
+                &self.namespace,
+                &self.name,
+                Change::Completion(Box::new(segment)),
+            )
+            .await?;
+        self.inner
+            .optimize_soon(self.key(), Format::Completion, &self.optimize);
         Ok(version)
-    }
-
-    /// Compacts in the background when the setting says one is due.
-    fn optimize_soon(&self) {
-        let Optimize::Auto {
-            policy,
-            min_interval,
-        } = &self.optimize
-        else {
-            return;
-        };
-        {
-            let mut state = self.inner.state();
-            if state
-                .optimizing
-                .get(&self.key())
-                .is_some_and(|at| at.elapsed() < *min_interval)
-            {
-                return;
-            }
-            state.optimizing.insert(self.key(), Instant::now());
-        }
-        let (inner, key, policy) = (self.inner.clone(), self.key(), policy.clone());
-        std::thread::Builder::new()
-            .name("completype-optimize".into())
-            .spawn(move || {
-                let result = block_on(async {
-                    let namespace = inner.database.namespace(&key.0)?;
-                    let compacted = namespace.compact_all(&key.1, &policy).await?;
-                    if compacted.is_some() {
-                        inner.sync().await?;
-                    }
-                    Ok::<_, Error>(())
-                });
-                let mut state = inner.state();
-                match result {
-                    Ok(()) => state.optimize_errors.remove(&key),
-                    Err(e) => state.optimize_errors.insert(key, e.to_string()),
-                };
-            })
-            .ok();
     }
 
     /// Compacts now, whatever the setting; returns the new version if anything was merged.
     pub async fn optimize(&self) -> Result<Option<u64>, Error> {
-        let policy = match &self.optimize {
-            Optimize::Auto { policy, .. } => policy.clone(),
-            Optimize::Off => CompactionPolicy::default(),
-        };
-        let namespace = self.inner.database.namespace(&self.namespace)?;
-        let compacted = namespace.compact_all(&self.name, &policy).await?;
-        if compacted.is_some() {
-            self.inner.sync().await?;
-        }
-        Ok(compacted.map(|m| m.version))
+        self.inner
+            .compact(&self.key(), &Format::Completion, &self.optimize.policy())
+            .await
     }
 
     /// Completions for `text`, best first.
@@ -775,11 +864,6 @@ impl Collection {
 
     /// Size and freshness, from the latest version and this client's view of it.
     pub async fn stats(&self) -> Result<CollectionStats, Error> {
-        let manifest = self.inner.database.latest().await?;
-        let segments = manifest
-            .index(&self.namespace, &self.name)
-            .map_or(&[][..], |e| e.segments.as_slice());
-        let synced_version = self.inner.replica.version().await;
         let documents = self
             .inner
             .engine
@@ -787,19 +871,44 @@ impl Collection {
             .ok()
             .and_then(|n| n.get(&self.name))
             .map_or(0, |i| i.len());
-        let state = self.inner.state();
-        Ok(CollectionStats {
-            documents,
-            segments: segments.len(),
-            bytes: segments.iter().map(|s| s.bytes).sum(),
-            version: manifest.version,
-            committed_at_ms: manifest.timestamp_ms,
-            synced_version,
-            synced_at_ms: state.synced_at_ms,
-            sync_error: state.sync_error.clone(),
-            optimize_error: state.optimize_errors.get(&self.key()).cloned(),
-        })
+        stats(&self.inner, &self.namespace, &self.name, documents).await
     }
+}
+
+/// A collection's stats, given the live documents this client serves.
+async fn stats(
+    inner: &Inner,
+    namespace: &str,
+    name: &str,
+    documents: usize,
+) -> Result<CollectionStats, Error> {
+    let manifest = inner.database.latest().await?;
+    let segments = manifest
+        .index(namespace, name)
+        .map_or(&[][..], |e| e.segments.as_slice());
+    let synced_version = inner.replica.version().await;
+    let state = inner.state();
+    Ok(CollectionStats {
+        documents,
+        segments: segments.len(),
+        bytes: segments.iter().map(|s| s.bytes).sum(),
+        version: manifest.version,
+        committed_at_ms: manifest.timestamp_ms,
+        synced_version,
+        synced_at_ms: state.synced_at_ms,
+        sync_error: state.sync_error.clone(),
+        optimize_error: state
+            .optimize_errors
+            .get(&(namespace.to_owned(), name.to_owned()))
+            .cloned(),
+    })
+}
+
+/// The error for opening a collection as a kind it is not.
+fn other_kind(name: &str) -> Error {
+    Error::input(format!(
+        "collection {name} holds another kind of index; full-text collections open with text_collection"
+    ))
 }
 
 fn completion(s: Suggestion, collection: String) -> Completion {

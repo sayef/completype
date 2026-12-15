@@ -43,7 +43,7 @@ mod stored;
 pub use analyzer::Analyzer;
 pub use build::SegmentBuilder;
 #[cfg(feature = "store")]
-pub use database::{Batch, Replica, FTS};
+pub use database::{Batch, Loaded, Replica, FTS};
 pub use document::{Document, Number, DEFAULT_FIELD};
 pub use index::{Index, Reader, Reordering, SearchHit, Writer};
 pub use language::{Language, StopWords};
