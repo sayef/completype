@@ -1,9 +1,9 @@
-//! Experimental bindings for `completype-fts`, the `completype.fts` module.
+//! Bindings for `completype-fts`, the `completype.fts` module.
 
 use std::io;
 use std::ops::Bound as Limit;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use completype_fts as fts;
 use pyo3::exceptions::PyValueError;
@@ -11,6 +11,11 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyString, PyTuple};
 
 use crate::{invalid, py_repr, raise, strings};
+
+/// Raises the exception class the completype error maps to.
+fn store_err(e: completype_store::Error) -> PyErr {
+    crate::to_py_err(e)
+}
 
 fn to_py_err(e: io::Error) -> PyErr {
     let name = match e.kind() {
@@ -160,11 +165,82 @@ fn document(
     Ok(doc)
 }
 
-/// A full-text index in a directory. Experimental: the API may change in any release.
+/// Where an index in a database lives, and the replica that follows it.
+#[derive(Clone)]
+struct InDatabase {
+    database: completype_rs::Database,
+    namespace: String,
+    name: String,
+    replica: Arc<fts::Replica>,
+}
+
+impl InDatabase {
+    /// Loads the latest version into the replica; returns it if it is new.
+    fn sync(&self, py: Python<'_>) -> PyResult<Option<u64>> {
+        py.detach(|| completype_rs::block_on(self.replica.sync()))
+            .map_err(store_err)
+    }
+}
+
+/// A full-text index in a directory, or in a completype database.
 #[pyclass(frozen, module = "completype.fts")]
 struct Index {
     index: fts::Index,
-    path: PathBuf,
+    path: Option<PathBuf>,
+    database: Option<InDatabase>,
+}
+
+/// Applies the analysis and search settings shared by `Index.open` and `Index.in_database`.
+#[allow(clippy::too_many_arguments)]
+fn configure(
+    mut index: fts::Index,
+    language: Option<&str>,
+    keep_accents: Option<bool>,
+    stop_words: Option<&Bound<'_, PyAny>>,
+    reordering: &str,
+    first_letter_typos: bool,
+    positions: Option<bool>,
+) -> PyResult<fts::Index> {
+    let reordering = match reordering {
+        "never" => fts::Reordering::Never,
+        "on_merge" => fts::Reordering::OnMerge,
+        "always" => fts::Reordering::Always,
+        other => {
+            return Err(invalid(format!(
+                "reordering must be \"never\", \"on_merge\" or \"always\", not {other:?}"
+            )))
+        }
+    };
+    let analyzer = if language.is_some() || keep_accents.is_some() {
+        let mut analyzer = fts::Analyzer::default();
+        if keep_accents == Some(true) {
+            analyzer = analyzer.keep_accents();
+        }
+        if let Some(name) = language {
+            analyzer = analyzer.stem(self::language(name)?);
+        }
+        Some(analyzer)
+    } else {
+        None
+    };
+    let stop_words = match stop_words {
+        Some(s) if s.is_instance_of::<PyString>() => Some(snowball(&s.extract::<String>()?)?),
+        Some(s) if !s.is_none() => Some(fts::StopWords::new(strings(s, "stop_words")?)),
+        _ => None,
+    };
+    index = index
+        .with_reordering(reordering)
+        .with_first_letter_typos(first_letter_typos);
+    if let Some(analyzer) = analyzer {
+        index = index.with_analyzer(analyzer);
+    }
+    if let Some(stop_words) = stop_words {
+        index = index.with_stop_words(stop_words);
+    }
+    if let Some(on) = positions {
+        index = index.with_positions(on);
+    }
+    Ok(index)
 }
 
 #[pymethods]
@@ -183,53 +259,111 @@ impl Index {
         first_letter_typos: bool,
         positions: Option<bool>,
     ) -> PyResult<Self> {
-        let reordering = match reordering {
-            "never" => fts::Reordering::Never,
-            "on_merge" => fts::Reordering::OnMerge,
-            "always" => fts::Reordering::Always,
-            other => {
-                return Err(invalid(format!(
-                    "reordering must be \"never\", \"on_merge\" or \"always\", not {other:?}"
-                )))
-            }
-        };
-        let analyzer = if language.is_some() || keep_accents.is_some() {
-            let mut analyzer = fts::Analyzer::default();
-            if keep_accents == Some(true) {
-                analyzer = analyzer.keep_accents();
-            }
-            if let Some(name) = language {
-                analyzer = analyzer.stem(self::language(name)?);
-            }
-            Some(analyzer)
-        } else {
-            None
-        };
-        let stop_words = match stop_words {
-            Some(s) if s.is_instance_of::<PyString>() => Some(snowball(&s.extract::<String>()?)?),
-            Some(s) if !s.is_none() => Some(fts::StopWords::new(strings(s, "stop_words")?)),
-            _ => None,
-        };
-        let mut index = py
-            .detach(|| fts::Index::open(&path))
-            .map_err(to_py_err)?
-            .with_reordering(reordering)
-            .with_first_letter_typos(first_letter_typos);
-        if let Some(analyzer) = analyzer {
-            index = index.with_analyzer(analyzer);
-        }
-        if let Some(stop_words) = stop_words {
-            index = index.with_stop_words(stop_words);
-        }
-        if let Some(on) = positions {
-            index = index.with_positions(on);
-        }
-        Ok(Self { index, path })
+        let index = py.detach(|| fts::Index::open(&path)).map_err(to_py_err)?;
+        let index = configure(
+            index,
+            language,
+            keep_accents,
+            stop_words,
+            reordering,
+            first_letter_typos,
+            positions,
+        )?;
+        Ok(Self {
+            index,
+            path: Some(path),
+            database: None,
+        })
     }
 
+    /// The index `name` of `namespace` in a completype `Database`, which may also hold completion
+    /// indexes. Its analysis settings must match those of its first commit.
+    #[staticmethod]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (database, name, *, namespace = "default", language = None, keep_accents = None, stop_words = None, reordering = "on_merge", first_letter_typos = false, positions = None))]
+    fn in_database(
+        database: &Bound<'_, crate::Database>,
+        name: &str,
+        namespace: &str,
+        language: Option<&str>,
+        keep_accents: Option<bool>,
+        stop_words: Option<&Bound<'_, PyAny>>,
+        reordering: &str,
+        first_letter_typos: bool,
+        positions: Option<bool>,
+    ) -> PyResult<Self> {
+        completype_rs::validate_name("namespace", namespace).map_err(crate::to_py_err)?;
+        completype_rs::validate_name("index", name).map_err(crate::to_py_err)?;
+        let index = configure(
+            fts::Index::new(),
+            language,
+            keep_accents,
+            stop_words,
+            reordering,
+            first_letter_typos,
+            positions,
+        )?;
+        let database = database.get().0.clone();
+        let replica = fts::Replica::new(database.inner().clone(), index.clone(), namespace, name);
+        Ok(Self {
+            index,
+            path: None,
+            database: Some(InDatabase {
+                database,
+                namespace: namespace.to_owned(),
+                name: name.to_owned(),
+                replica: Arc::new(replica),
+            }),
+        })
+    }
+
+    /// The directory of an index from `open`; `None` for one in a database.
     #[getter]
-    fn path(&self) -> &PathBuf {
-        &self.path
+    fn path(&self) -> Option<&PathBuf> {
+        self.path.as_ref()
+    }
+
+    /// Loads the latest version of an index in a database; returns it if it is new. Readers and
+    /// searches use the version last loaded.
+    fn sync(&self, py: Python<'_>) -> PyResult<Option<u64>> {
+        self.target()?.sync(py)
+    }
+
+    /// The database version last loaded, for an index in a database.
+    #[getter]
+    fn version(&self, py: Python<'_>) -> PyResult<u64> {
+        let target = self.target()?;
+        Ok(py.detach(|| completype_rs::block_on(target.replica.version())))
+    }
+
+    /// Merges segments of an index in a database as `policy` decides; by default into one.
+    /// Returns the new version, or `None` if nothing was due.
+    #[pyo3(signature = (*, fanout = None, max_segments = 1, max_hidden_fraction = 0.0))]
+    fn compact(
+        &self,
+        py: Python<'_>,
+        fanout: Option<usize>,
+        max_segments: usize,
+        max_hidden_fraction: f64,
+    ) -> PyResult<Option<u64>> {
+        let target = self.target()?;
+        let mut policy = completype_rs::CompactionPolicy::default()
+            .max_segments(max_segments)
+            .max_hidden_fraction(max_hidden_fraction);
+        if let Some(fanout) = fanout {
+            policy = policy.fanout(fanout);
+        }
+        let manifest = py
+            .detach(|| {
+                completype_rs::block_on(self.index.compact_all(
+                    target.database.inner(),
+                    &target.namespace,
+                    &target.name,
+                    &policy,
+                ))
+            })
+            .map_err(store_err)?;
+        Ok(manifest.map(|m| m.version))
     }
 
     /// The stemming language, or `None` when words are not stemmed.
@@ -238,17 +372,36 @@ impl Index {
         self.index.analyzer().language().map(fts::Language::name)
     }
 
-    /// The only writer; raises `StorageError` while another holds the lock.
+    /// The only writer of a directory, which raises `StorageError` while another holds the lock;
+    /// in a database, one of any number of writers.
     fn writer(&self, py: Python<'_>) -> PyResult<Writer> {
-        let writer = py.detach(|| self.index.writer()).map_err(to_py_err)?;
-        Ok(Writer(Mutex::new(Some(writer))))
+        let inner = match &self.database {
+            Some(target) => Inner::Database(Box::new(Staging {
+                batch: self.index.batch(),
+                settings: self.index.clone(),
+                target: target.clone(),
+            })),
+            None => Inner::Directory(Box::new(
+                py.detach(|| self.index.writer()).map_err(to_py_err)?,
+            )),
+        };
+        Ok(Writer(Mutex::new(Some(inner))))
     }
 
-    /// A snapshot of the committed documents.
+    /// A snapshot of the committed documents: for an index in a database, of the version last
+    /// loaded, loading the latest first if none was.
     fn reader(&self, py: Python<'_>) -> PyResult<Reader> {
-        Ok(Reader(
-            py.detach(|| self.index.reader()).map_err(to_py_err)?,
-        ))
+        match &self.database {
+            Some(target) => {
+                if py.detach(|| completype_rs::block_on(target.replica.version())) == 0 {
+                    target.sync(py)?;
+                }
+                Ok(Reader(target.replica.reader()))
+            }
+            None => Ok(Reader(Arc::new(
+                py.detach(|| self.index.reader()).map_err(to_py_err)?,
+            ))),
+        }
     }
 
     /// `Reader.search` on a snapshot of the latest commit.
@@ -273,31 +426,109 @@ impl Index {
             Some(l) => py_repr(py, l)?,
             None => "None".to_owned(),
         };
-        Ok(format!(
-            "Index(path={}, language={language})",
-            py_repr(py, &self.path.to_string_lossy())?
-        ))
+        let place = match (&self.path, &self.database) {
+            (Some(path), _) => format!("path={}", py_repr(py, &path.to_string_lossy())?),
+            (None, Some(t)) => format!(
+                "name={}, namespace={}",
+                py_repr(py, &t.name)?,
+                py_repr(py, &t.namespace)?
+            ),
+            (None, None) => String::new(),
+        };
+        Ok(format!("Index({place}, language={language})"))
+    }
+}
+
+impl Index {
+    fn target(&self) -> PyResult<&InDatabase> {
+        self.database
+            .as_ref()
+            .ok_or_else(|| invalid("only an index from Index.in_database lives in a database"))
     }
 }
 
 /// Adds and deletes documents; a commit makes them visible to new readers. As a context manager
 /// it commits on success and discards the changes on an exception, then releases the lock.
 #[pyclass(frozen, module = "completype.fts")]
-struct Writer(Mutex<Option<fts::Writer>>);
+struct Writer(Mutex<Option<Inner>>);
+
+enum Inner {
+    Directory(Box<fts::Writer>),
+    Database(Box<Staging>),
+}
+
+struct Staging {
+    batch: fts::Batch,
+    settings: fts::Index,
+    target: InDatabase,
+}
+
+impl Inner {
+    fn add(&mut self, id: &str, doc: &fts::Document) {
+        match self {
+            Inner::Directory(w) => w.add_document(id, doc),
+            Inner::Database(s) => s.batch.add_document(id, doc),
+        }
+    }
+
+    fn delete(&mut self, id: &str) {
+        match self {
+            Inner::Directory(w) => w.delete(id),
+            Inner::Database(s) => s.batch.delete(id),
+        }
+    }
+
+    fn commit(&mut self) -> PyResult<()> {
+        match self {
+            Inner::Directory(w) => w.commit().map_err(to_py_err),
+            Inner::Database(s) => {
+                let batch = std::mem::replace(&mut s.batch, s.settings.batch());
+                let target = &s.target;
+                let database = target.database.inner();
+                completype_rs::block_on(async {
+                    let mut txn = database.begin().await?;
+                    batch.stage(&mut txn, &target.namespace, &target.name)?;
+                    txn.commit().await
+                })
+                .map(drop)
+                .map_err(store_err)
+            }
+        }
+    }
+
+    fn merge(&mut self) -> PyResult<()> {
+        match self {
+            Inner::Directory(w) => w.merge().map_err(to_py_err),
+            Inner::Database(s) => {
+                let (settings, target) = (&s.settings, &s.target);
+                let policy = completype_rs::CompactionPolicy::default()
+                    .max_segments(1)
+                    .max_hidden_fraction(0.0);
+                completype_rs::block_on(settings.compact_all(
+                    target.database.inner(),
+                    &target.namespace,
+                    &target.name,
+                    &policy,
+                ))
+                .map(drop)
+                .map_err(store_err)
+            }
+        }
+    }
+}
 
 impl Writer {
     /// Runs `f` on the open writer without the GIL.
     fn with<T: Send>(
         &self,
         py: Python<'_>,
-        f: impl FnOnce(&mut fts::Writer) -> io::Result<T> + Send,
+        f: impl FnOnce(&mut Inner) -> PyResult<T> + Send,
     ) -> PyResult<T> {
         py.detach(|| {
             let mut writer = self.0.lock().unwrap_or_else(|e| e.into_inner());
             writer.as_mut().map(f)
         })
         .ok_or_else(|| PyValueError::new_err("the writer is closed"))?
-        .map_err(to_py_err)
     }
 }
 
@@ -317,7 +548,7 @@ impl Writer {
     ) -> PyResult<()> {
         let doc = document(py, text, keywords, numbers, stored)?;
         self.with(py, |w| {
-            w.add_document(id, &doc);
+            w.add(id, &doc);
             Ok(())
         })
     }
@@ -332,12 +563,33 @@ impl Writer {
 
     /// Makes the changes so far visible to new readers, atomically.
     fn commit(&self, py: Python<'_>) -> PyResult<()> {
-        self.with(py, fts::Writer::commit)
+        self.with(py, Inner::commit)
     }
 
     /// Merges every committed segment into one, dropping deleted documents.
     fn merge(&self, py: Python<'_>) -> PyResult<()> {
-        self.with(py, fts::Writer::merge)
+        self.with(py, Inner::merge)
+    }
+
+    /// Moves the changes so far into `transaction`, a completype `Transaction` on the same
+    /// database, so they commit with its other changes. Only for an index in a database.
+    fn stage(&self, py: Python<'_>, transaction: &Bound<'_, crate::Transaction>) -> PyResult<()> {
+        let staged = self.with(py, |w| match w {
+            Inner::Directory(_) => Err(invalid(
+                "only a writer of an index in a database stages into a transaction",
+            )),
+            Inner::Database(s) => Ok((
+                std::mem::replace(&mut s.batch, s.settings.batch()),
+                s.target.namespace.clone(),
+                s.target.name.clone(),
+            )),
+        })?;
+        let (batch, namespace, name) = staged;
+        transaction.get().with(|txn| {
+            batch
+                .stage(txn.inner_mut(), &namespace, &name)
+                .map_err(store_err)
+        })
     }
 
     /// Discards uncommitted changes and releases the lock.
@@ -370,7 +622,7 @@ impl Writer {
 
 /// A consistent view of the index at one commit.
 #[pyclass(frozen, module = "completype.fts")]
-struct Reader(fts::Reader);
+struct Reader(Arc<fts::Reader>);
 
 #[pymethods]
 impl Reader {

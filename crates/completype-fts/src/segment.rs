@@ -38,6 +38,7 @@ impl AsRef<[u8]> for Slice {
 }
 
 /// An immutable, searchable set of documents, read from memory or a memory-mapped file.
+#[derive(Clone)]
 pub struct Segment {
     storage: Arc<Storage>,
     sections: [Range<usize>; SECTIONS],
@@ -105,6 +106,7 @@ impl Segment {
         let bytes = storage.as_ref();
         let count = match bytes.get(..8) {
             Some(m) if m == MAGIC => SECTIONS,
+            Some(m) if m == MAGIC_V5 => SECTIONS_V5,
             Some(m) if m == MAGIC_V4 => SECTIONS_V4,
             _ => return Err(invalid("not a completype-fts segment")),
         };
@@ -155,6 +157,9 @@ impl Segment {
             read_fields(meta).ok_or_else(|| invalid("segment fields are malformed"))?;
         if text.len() * docs as usize > sections[NORMS].len() {
             return Err(invalid("segment norms are short"));
+        }
+        if read_tombstones(&storage.as_ref().as_ref()[sections[TOMBSTONES].clone()]).is_none() {
+            return Err(invalid("segment tombstones are malformed"));
         }
         Ok(Self {
             storage,
@@ -433,6 +438,12 @@ impl Segment {
     }
 
     /// Bytes per section, for size reports.
+    /// Ids this segment deletes from older segments of a database index.
+    pub fn tombstones(&self) -> Vec<String> {
+        read_tombstones(&self.storage.as_ref().as_ref()[self.sections[TOMBSTONES].clone()])
+            .unwrap_or_default()
+    }
+
     pub fn section_sizes(&self) -> [(&'static str, usize); SECTIONS] {
         let names = [
             "norms",
@@ -451,9 +462,39 @@ impl Segment {
             "stored",
             "position terms",
             "positions",
+            "tombstones",
         ];
         std::array::from_fn(|i| (names[i], self.sections[i].len()))
     }
+}
+
+/// A count, then each id with its length; `None` if malformed.
+fn read_tombstones(bytes: &[u8]) -> Option<Vec<String>> {
+    let mut at = 0;
+    let varint = |at: &mut usize| -> Option<usize> {
+        let mut value = 0_usize;
+        for shift in (0..64).step_by(7) {
+            let byte = *bytes.get(*at)?;
+            *at += 1;
+            value |= usize::from(byte & 0x7f).checked_shl(shift)?;
+            if byte < 0x80 {
+                return Some(value);
+            }
+        }
+        None
+    };
+    if bytes.is_empty() {
+        return Some(Vec::new());
+    }
+    let count = varint(&mut at)?;
+    let mut ids = Vec::with_capacity(count.min(bytes.len()));
+    for _ in 0..count {
+        let len = varint(&mut at)?;
+        let id = std::str::from_utf8(bytes.get(at..at.checked_add(len)?)?).ok()?;
+        ids.push(id.to_owned());
+        at += len;
+    }
+    (at == bytes.len()).then_some(ids)
 }
 
 type Fields = (Vec<TextField>, Vec<String>, Vec<NumericField>);

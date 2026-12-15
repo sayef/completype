@@ -774,11 +774,15 @@ dependencies = [
 name = "completype-fts"
 version = "0.2.7"
 dependencies = [
+ "completype",
+ "completype-store",
  "frostem",
  "fst",
+ "futures",
  "memmap2",
  "rayon",
  "rustc-hash",
+ "tokio",
  "unicode-normalization",
  "zstd",
 ]
@@ -789,6 +793,7 @@ version = "0.2.7"
 dependencies = [
  "completype",
  "completype-fts",
+ "completype-store",
  "log",
  "mimalloc",
  "pyo3",

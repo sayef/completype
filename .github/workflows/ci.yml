@@ -73,6 +73,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release -p completype-vector
       - run: cargo test --release -p completype-store
+      - run: cargo test --release -p completype-fts --features store
       - run: cargo test --release -p completype
       - run: cargo test --release -p completype --features store
       - run: cargo test --release -p completype --doc --features store

@@ -10,10 +10,20 @@ All notable changes to this project are documented here. The format follows
 
 - `completype-store`, a new crate holding the storage layer: `Store`, `Database`, `Transaction`,
   cleanup and leases, independent of the segment format through its `SegmentData` and `Load` traits.
-  completype uses it unchanged, and completype-fts will commit to the same databases.
+  completype uses it unchanged, and completype-fts commits to the same databases.
+- Full-text indexes in a database: `Index::new`, `Index::batch`, `Batch::stage`, `Index::load`,
+  `Index::compact` and `Replica` in `completype-fts` (feature `store`), and `Index.in_database`,
+  `Index.sync`, `Index.compact` and `Writer.stage` in `completype.fts`. Any number of writers commit at
+  once, and one transaction can commit completion and full-text changes together.
+- Each index records its segment format as `kind` metadata; completion replicas and collections skip
+  full-text indexes, and an index never takes segments of another format.
 
 ### Changed
 
+- `completype-fts` and `completype.fts` are no longer experimental: from 0.3.0 they follow the same
+  versioning as completype.
+- `completype-fts` writes segment format 6, which adds the ids a segment deletes; format 4 and 5 segments
+  still open, but older releases cannot read format 6.
 - Segment reads and writes on a store moved to the `SegmentStore` and `BlockingSegmentStore` traits:
   import them to call `put_segment`, `get_segment` and `get_immutable_segment`. The Python API is
   unchanged, and so are existing databases.

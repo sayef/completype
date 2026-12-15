@@ -176,7 +176,25 @@ fn read_deletes(dir: &Path, entry: &Entry) -> io::Result<Option<Vec<u64>>> {
     ))
 }
 
+impl Default for Index {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Index {
+    /// Settings with no directory, for an index whose segments live in a database.
+    pub fn new() -> Self {
+        Self {
+            dir: PathBuf::new(),
+            analyzer: Analyzer::default(),
+            reorder: Reordering::OnMerge,
+            first_letter_typos: false,
+            stop_words: None,
+            positions: false,
+        }
+    }
+
     /// Opens the index in `dir`, creating an empty one if there is none.
     pub fn open(dir: impl AsRef<Path>) -> io::Result<Self> {
         let dir = dir.as_ref().to_path_buf();
@@ -264,6 +282,7 @@ impl Index {
 
     /// The only writer; fails while another holds the lock.
     pub fn writer(&self) -> io::Result<Writer> {
+        self.check_dir()?;
         self.check_analyzer(&read_manifest(&self.dir)?)?;
         let lock = self.dir.join(LOCK);
         fs::OpenOptions::new()
@@ -286,7 +305,7 @@ impl Index {
         })
     }
 
-    fn new_builder(&self, merging: bool) -> SegmentBuilder {
+    pub(crate) fn new_builder(&self, merging: bool) -> SegmentBuilder {
         let mut builder = SegmentBuilder::default();
         builder.reorder(match self.reorder {
             Reordering::Never => false,
@@ -299,6 +318,7 @@ impl Index {
 
     /// A snapshot of the committed segments.
     pub fn reader(&self) -> io::Result<Reader> {
+        self.check_dir()?;
         let manifest = read_manifest(&self.dir)?;
         self.check_analyzer(&manifest)?;
         let entries = manifest.entries;
@@ -307,6 +327,22 @@ impl Index {
             let segment = Segment::open(self.dir.join(segment_file(entry.number)))?;
             segments.push((segment, read_deletes(&self.dir, entry)?));
         }
+        Ok(self.assemble(segments))
+    }
+
+    /// Fails for an index from [`Index::new`], whose segments live in a database.
+    fn check_dir(&self) -> io::Result<()> {
+        if self.dir.as_os_str().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "this index has no directory; its segments live in a database",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A reader over `segments`, oldest first, each with its deleted documents as a bit set.
+    pub(crate) fn assemble(&self, segments: Vec<(Segment, Option<Vec<u64>>)>) -> Reader {
         let mut fields: Vec<String> = Vec::new();
         let mut stats: FxHashMap<&str, FieldStats> = FxHashMap::default();
         for (segment, _) in &segments {
@@ -329,7 +365,7 @@ impl Index {
                     .collect(),
             })
             .collect();
-        Ok(Reader {
+        Reader {
             stops: self
                 .stop_words
                 .as_ref()
@@ -340,7 +376,7 @@ impl Index {
             segments,
             collections,
             fields,
-        })
+        }
     }
 }
 
@@ -522,7 +558,10 @@ fn is_deleted(deletes: &Option<Vec<u64>>, doc: u32) -> bool {
 }
 
 /// One segment holding the live documents of `sources`, oldest first.
-fn merge_segments(sources: &[(Segment, Option<Vec<u64>>)], mut builder: SegmentBuilder) -> Vec<u8> {
+pub(crate) fn merge_segments(
+    sources: &[(Segment, Option<Vec<u64>>)],
+    mut builder: SegmentBuilder,
+) -> Vec<u8> {
     let keep = builder.keeps_positions() && sources.iter().all(|s| s.0.has_positions());
     builder.positions(keep);
     let mut remap: Vec<Vec<u32>> = Vec::with_capacity(sources.len());

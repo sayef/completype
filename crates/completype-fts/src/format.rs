@@ -3,7 +3,9 @@
 
 pub(crate) const WINDOW: usize = u128::BITS as usize;
 pub(crate) const MASK_FROM: usize = 16;
-pub(crate) const MAGIC: &[u8; 8] = b"CTFTS\0\0\x05";
+pub(crate) const MAGIC: &[u8; 8] = b"CTFTS\0\0\x06";
+/// Version 5 segments lack the tombstone section and are still read.
+pub(crate) const MAGIC_V5: &[u8; 8] = b"CTFTS\0\0\x05";
 /// Version 4 segments lack the position sections and are still read.
 pub(crate) const MAGIC_V4: &[u8; 8] = b"CTFTS\0\0\x04";
 /// Zero bytes after the bodies, so bit-packed reads never run past the end.
@@ -19,7 +21,8 @@ pub(crate) const HEADER_LEN: usize = header_len(SECTIONS);
 pub(crate) const K1: f32 = 1.2;
 pub(crate) const B: f32 = 0.75;
 
-pub(crate) const SECTIONS: usize = 16;
+pub(crate) const SECTIONS: usize = 17;
+pub(crate) const SECTIONS_V5: usize = 16;
 pub(crate) const SECTIONS_V4: usize = 14;
 pub(crate) const NORMS: usize = 0;
 pub(crate) const ID_OFFSETS: usize = 1;
@@ -38,6 +41,8 @@ pub(crate) const STORED: usize = 13;
 /// Term to the offset of its positions; empty when the segment has none.
 pub(crate) const POSITION_TERMS: usize = 14;
 pub(crate) const POSITIONS: usize = 15;
+/// Ids this segment deletes from older segments of a database index, sorted.
+pub(crate) const TOMBSTONES: usize = 16;
 /// Positions between values of a repeated text field, so phrases do not join them.
 pub(crate) const POSITION_GAP: u32 = 100;
 

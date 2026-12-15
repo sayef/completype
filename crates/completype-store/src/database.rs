@@ -44,7 +44,17 @@ pub struct IndexEntry {
     pub metadata: BTreeMap<String, String>,
 }
 
+/// Index metadata key naming the segment format; absent means [`COMPLETION`].
+pub const KIND: &str = "kind";
+/// The format of completype's autocompletion segments.
+pub const COMPLETION: &str = "completion";
+
 impl IndexEntry {
+    /// The segment format of this index, from its [`KIND`] metadata.
+    pub fn kind(&self) -> &str {
+        self.metadata.get(KIND).map_or(COMPLETION, String::as_str)
+    }
+
     fn new(max_score: f64) -> Self {
         Self {
             max_score,
@@ -521,6 +531,11 @@ pub trait SegmentData: Send + Sync {
     fn documents(&self) -> u64;
     /// Deletions of documents in older segments that this segment carries.
     fn deletes(&self) -> u64;
+    /// The segment format, recorded as the index's [`KIND`] metadata.
+    fn kind(&self) -> &str {
+        COMPLETION
+    }
+
     /// Score scale for an index that starts with this segment; 0 when the format has none.
     fn max_score(&self) -> Result<f64, Error> {
         Ok(0.0)
@@ -967,6 +982,7 @@ impl Transaction {
                 Op::Append { target, segment } => {
                     let reference = staged.unwrap();
                     let entry = entry_mut(&mut next, target);
+                    match_kind(entry, segment.kind(), target)?;
                     // An index without segments and a pinned max_score takes it from its first.
                     if entry.segments.is_empty() && entry.max_score == 0.0 {
                         entry.max_score = segment.max_score()?;
@@ -985,18 +1001,25 @@ impl Transaction {
                 Op::Overwrite { target, segment } => {
                     let reference = staged.unwrap();
                     let entry = entry_mut(&mut next, target);
+                    match_kind(entry, segment.kind(), target)?;
                     if entry.max_score == 0.0 {
                         entry.max_score = segment.max_score()?;
                     }
                     entry.segments = vec![reference.clone()];
                 }
-                Op::Replace { target, remove, .. } => {
+                Op::Replace {
+                    target,
+                    remove,
+                    segment,
+                    ..
+                } => {
                     let reference = staged.unwrap();
                     let entry = next
                         .namespaces
                         .get_mut(&target.namespace)
                         .and_then(|n| n.get_mut(&target.index))
                         .ok_or_else(|| Error::Conflict(format!("{target} was dropped")))?;
+                    match_kind(entry, segment.kind(), target)?;
                     let start = find_run(&entry.segments, remove).ok_or_else(|| {
                         Error::Conflict(format!("segments of {target} being replaced changed"))
                     })?;
@@ -1046,6 +1069,24 @@ impl Transaction {
     }
 }
 
+/// Records `kind` on an index without segments; fails if the index holds another format.
+fn match_kind(entry: &mut IndexEntry, kind: &str, target: &Target) -> Result<(), Error> {
+    if entry.segments.is_empty() && !entry.metadata.contains_key(KIND) {
+        if kind != COMPLETION {
+            entry.metadata.insert(KIND.to_owned(), kind.to_owned());
+        }
+        return Ok(());
+    }
+    if entry.kind() != kind {
+        return Err(Error::input(format!(
+            "{target} holds {} segments, not {kind}",
+            entry.kind()
+        )));
+    }
+    Ok(())
+}
+
+/// The entry of `target`, created empty if missing.
 fn entry_mut<'a>(manifest: &'a mut Manifest, target: &Target) -> &'a mut IndexEntry {
     manifest
         .namespaces

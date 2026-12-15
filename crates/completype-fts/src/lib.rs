@@ -1,7 +1,7 @@
 //! Full-text search with exact BM25 top-k over compressed, memory-mapped segments.
 //!
 //! An [`Index`] is a directory; a [`Writer`] commits atomically and a [`Reader`] searches a snapshot.
-//! Experimental: the API may change in any release before 1.0.
+//! With the `store` feature, an index can live in a completype-store database instead of a directory.
 //!
 //! ```
 //! use completype_fts::Index;
@@ -24,6 +24,8 @@
 
 mod analyzer;
 mod build;
+#[cfg(feature = "store")]
+mod database;
 mod document;
 mod format;
 mod fuzzy;
@@ -40,6 +42,8 @@ mod stored;
 
 pub use analyzer::Analyzer;
 pub use build::SegmentBuilder;
+#[cfg(feature = "store")]
+pub use database::{Batch, Replica, FTS};
 pub use document::{Document, Number, DEFAULT_FIELD};
 pub use index::{Index, Reader, Reordering, SearchHit, Writer};
 pub use language::{Language, StopWords};

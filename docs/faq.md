@@ -16,7 +16,7 @@ page, completype for the box.
 
 ## Can it search whole documents too?
 
-Yes, experimentally: [`completype-fts`](guides/full-text-search.md), `completype.fts` in Python, is an
+Yes: [`completype-fts`](guides/full-text-search.md), `completype.fts` in Python, is an
 embedded full-text engine with exact BM25, weighted fields, keyword and numeric filters, stored payloads,
 typo tolerance, stemming, stop words and phrases. It returns the same BM25 results as tantivy and Lucene,
 keeps more of its relevance with typos, and searches faster than tantivy once its segments are merged
@@ -67,7 +67,7 @@ type. Its wordmark shows the name being completed as you type it.
 
 ## Non-features
 
-completype does autocompletion, plus experimental full-text search. It deliberately does not include:
+completype does autocompletion, vector and hybrid search, and full-text search. It deliberately does not include:
 
 - a server or HTTP API; it is serverless by design, so expose it through your own API if you need one (see
   the [FastAPI example](https://github.com/sayef/completype/tree/main/examples/fastapi));

@@ -1,10 +1,13 @@
-"""Experimental full-text search: BM25, filters, stemming and typo tolerance. The API may change in any release."""
+"""Full-text search: BM25, filters, stemming and typo tolerance, in a directory or a completype database."""
 
 from collections.abc import Mapping, Sequence
 from os import PathLike
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
+
+if TYPE_CHECKING:
+    from completype import Database, Transaction
 
 LANGUAGES: tuple[str, ...]
 """Languages `Index.open` can stem, by Snowball name."""
@@ -24,7 +27,8 @@ def stop_words(language: str) -> list[str]:
     """The Snowball project's stop words for `language`."""
 
 class Index:
-    """A full-text index in a directory, written by one `Writer` and searched through `Reader` snapshots."""
+    """A full-text index in a directory or a completype database, written through `Writer` and searched
+    through `Reader` snapshots."""
     @staticmethod
     def open(
         path: str | PathLike[str],
@@ -39,15 +43,44 @@ class Index:
         """Opens the index in `path`, creating it if missing. `language`, `keep_accents` and `positions` default
         to what the index was built with; `stop_words`, a language or a list of words, are left out of queries.
         `positions=True` keeps token positions so quoted phrases match as phrases."""
+    @staticmethod
+    def in_database(
+        database: Database,
+        name: str,
+        *,
+        namespace: str = "default",
+        language: str | None = None,
+        keep_accents: bool | None = None,
+        stop_words: str | Sequence[str] | None = None,
+        reordering: Literal["never", "on_merge", "always"] = "on_merge",
+        first_letter_typos: bool = False,
+        positions: bool | None = None,
+    ) -> Index:
+        """The index `name` of `namespace` in a completype `Database` on local disk, S3, GCS or Azure, which may
+        also hold completion indexes. Settings are as for `open` and must match the index's first commit."""
     @property
-    def path(self) -> Path: ...
+    def path(self) -> Path | None:
+        """The directory of an index from `open`; `None` for one in a database."""
+    def sync(self) -> int | None:
+        """Loads the latest version of an index in a database; returns it if it is new. Readers and searches
+        use the version last loaded."""
+    @property
+    def version(self) -> int:
+        """The database version last loaded, for an index in a database."""
+    def compact(
+        self, *, fanout: int | None = None, max_segments: int = 1, max_hidden_fraction: float = 0.0
+    ) -> int | None:
+        """Merges segments of an index in a database, by default into one; returns the new version, or `None`
+        if nothing was due."""
     @property
     def language(self) -> str | None:
         """The stemming language, or `None` when words are not stemmed."""
     def writer(self) -> Writer:
-        """The only writer; raises `StorageError` while another holds the lock."""
+        """The only writer of a directory, which raises `StorageError` while another holds the lock; in a
+        database, one of any number of writers."""
     def reader(self) -> Reader:
-        """A snapshot of the committed documents."""
+        """A snapshot of the committed documents: in a database, of the version last loaded, loading the latest
+        first if none was."""
     def search(
         self,
         query: str,
@@ -79,6 +112,9 @@ class Writer:
         """Makes the changes so far visible to new readers, atomically."""
     def merge(self) -> None:
         """Merges every committed segment into one, dropping deleted documents."""
+    def stage(self, transaction: Transaction) -> None:
+        """Moves the changes so far into `transaction`, a completype `Transaction` on the same database, so they
+        commit with its other changes. Only for an index in a database."""
     def close(self) -> None:
         """Discards uncommitted changes and releases the lock."""
     def __enter__(self) -> Self: ...

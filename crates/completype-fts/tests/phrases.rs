@@ -262,6 +262,27 @@ fn version_4_segments_still_open_and_have_no_positions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn version_5_segments_still_open_with_positions_and_deletes() {
+    let dir = temp("v5");
+    std::fs::create_dir_all(&dir).unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v5-index");
+    for entry in std::fs::read_dir(fixture).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+    }
+    let index = Index::open(&dir).unwrap();
+    let reader = index.reader().unwrap();
+    assert_eq!(reader.len(), 2);
+    assert!(reader.has_positions());
+    assert_eq!(
+        id_set(&reader.query(&Query::new(r#""new york""#))),
+        BTreeSet::from(["a"])
+    );
+    assert!(reader.query(&Query::new("minster")).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 struct Random(u64);
 
 impl Random {

@@ -1,14 +1,16 @@
 # completype-fts
 
 Embedded full-text search with exact BM25 top-k, typo tolerance and memory-mapped segments. A library, not a
-server: an index is a directory, searched inside your process.
+server: an index is a directory, or lives in a [completype-store](https://crates.io/crates/completype-store)
+database on local disk, S3, GCS or Azure, and is searched inside your process.
 
 ```sh
 cargo add completype-fts
 ```
 
-The API is experimental and may change in any release before 1.0; the segment format is versioned, and older
-segments keep opening.
+The segment format is versioned, and older segments keep opening. With the `store` feature (or `aws`,
+`gcp`, `azure`, `aws-credentials`), `Index::batch`, `Batch::stage`, `Index::load`, `Index::compact` and
+`Replica` keep an index in a database, beside completype's completion indexes.
 
 ```rust
 use completype_fts::Index;
@@ -100,9 +102,9 @@ median. Methods, every table and the raw results are in
 
 ## Not yet
 
-Facet counts, sorting by a field, per-field analyzers, indexes in object storage.
+Facet counts, sorting by a field, per-field analyzers.
 
 ## Python
 
-Experimental bindings ship in the `completype` wheel as `completype.fts`; see the
+Bindings ship in the `completype` wheel as `completype.fts`; see the
 [full-text search guide](https://completype.pages.dev/guides/full-text-search/).

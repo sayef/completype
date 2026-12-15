@@ -359,15 +359,31 @@ impl Inner {
     }
 }
 
+/// Completion indexes of `namespace`, sorted.
+fn collection_names(manifest: &Manifest, namespace: &str) -> Vec<String> {
+    manifest
+        .index_names(namespace)
+        .into_iter()
+        .filter(|n| {
+            manifest
+                .index(namespace, n)
+                .is_some_and(|e| e.kind() == completype_store::COMPLETION)
+        })
+        .collect()
+}
+
 /// A collection's settings, if the collection exists.
 fn settings(manifest: &Manifest, namespace: &str, name: &str) -> Option<Optimize> {
     let parse = |raw: &str| Optimize::from_json(&serde_json::from_str(raw).unwrap_or(Value::Null));
-    manifest.index(namespace, name).map(|entry| {
-        entry
-            .metadata
-            .get(SETTINGS)
-            .map_or_else(Optimize::default, |raw| parse(raw))
-    })
+    let entry = manifest.index(namespace, name);
+    entry
+        .filter(|e| e.kind() == completype_store::COMPLETION)
+        .map(|entry| {
+            entry
+                .metadata
+                .get(SETTINGS)
+                .map_or_else(Optimize::default, |raw| parse(raw))
+        })
 }
 
 impl Client {
@@ -450,7 +466,7 @@ impl ClientNamespace {
     /// Names of the collections, sorted.
     pub async fn collections(&self) -> Result<Vec<String>, Error> {
         let manifest = self.inner.database.latest().await?;
-        Ok(manifest.index_names(&self.name))
+        Ok(collection_names(&manifest, &self.name))
     }
 
     /// An existing collection.
@@ -462,7 +478,7 @@ impl ClientNamespace {
                 namespace: self.name.clone(),
                 version: manifest.version,
                 name: name.to_owned(),
-                available: manifest.index_names(&self.name),
+                available: collection_names(&manifest, &self.name),
             }),
         }
     }

@@ -224,3 +224,65 @@ def test_searches_run_in_parallel_threads(shop):
     for t in threads:
         t.join()
     assert results == [["sku-1"]] * 8
+
+
+@pytest.fixture(params=["local", "memory"])
+def database(request, tmp_path):
+    url = str(tmp_path / "db") if request.param == "local" else f"memory:///fts-{id(tmp_path)}"
+    return completype.Database(url)
+
+
+def test_an_index_in_a_database_writes_reads_and_syncs(database):
+    index = Index.in_database(database, "statements", language="english")
+    assert index.path is None
+    assert len(index.reader()) == 0
+    with index.writer() as w:
+        w.add("s1", {"body": "Cats are running"}, keywords={"source": "a"})
+        w.add("s2", {"body": "Dogs bark"}, keywords={"source": "b"})
+    assert index.sync() == 1
+    assert ids(index.search("run")) == ["s1"]
+
+    with index.writer() as w:
+        w.add("s1", {"body": "Cats sleep"})
+        w.delete("s2")
+    # Searches use the version last loaded until the next sync.
+    assert ids(index.search("bark")) == ["s2"]
+    assert index.sync() == 2 and index.version == 2
+    assert index.search("bark") == []
+    assert ids(index.search("sleeping cats")) == ["s1"]
+
+    # Another handle on the same database sees the same index.
+    other = Index.in_database(database, "statements", language="english")
+    assert ids(other.search("cats")) == ["s1"]
+    assert index.compact() == 3
+    index.sync()
+    assert index.reader().segment_count == 1 and len(index.reader()) == 1
+
+
+def test_full_text_changes_commit_with_completion_changes(database):
+    index = Index.in_database(database, "statements")
+    w = index.writer()
+    w.add("s1", "Ada Lovelace wrote the first program")
+    txn = database.begin()
+    txn.append("people", [{"id": 1, "text": "Ada Lovelace", "popularity": 0.9}])
+    w.stage(txn)
+    assert txn.commit()["version"] == 1
+    assert ids(index.search("program")) == ["s1"]
+    assert database.open_index("people").complete("ada")[0].id == 1
+
+
+def test_settings_and_formats_cannot_mix(database, tmp_path):
+    index = Index.in_database(database, "statements")
+    with index.writer() as w:
+        w.add("s1", "text")
+    stemmed = Index.in_database(database, "statements", language="english")
+    with pytest.raises(completype.InvalidInputError):
+        stemmed.reader()
+    txn = database.begin()
+    txn.append("statements", [{"id": 1, "text": "x", "popularity": 0.5}])
+    with pytest.raises(completype.InvalidInputError):
+        txn.commit()
+    with pytest.raises(completype.InvalidInputError):
+        Index.open(tmp_path / "dir").sync()
+    with pytest.raises(completype.InvalidInputError):
+        Index.open(tmp_path / "dir").writer().stage(database.begin())

@@ -330,6 +330,7 @@ impl DatabaseNamespace {
     ) -> Result<Index, Error> {
         let entry = manifest
             .index(&self.name, name)
+            .filter(|e| e.kind() == store::COMPLETION)
             .ok_or_else(|| Error::NotFound(format!("index {name} in namespace {}", self.name)))?;
         let segments = self.database.load_segments(&entry.segments).await?;
         Index::new(
@@ -826,7 +827,10 @@ impl Replica {
         // Removals first, so their memory is free before anything new loads.
         let mut removed: BTreeMap<String, Vec<Update>> = BTreeMap::new();
         for (namespace, name) in state.loaded.keys() {
-            if manifest.index(namespace, name).is_none() {
+            if manifest
+                .index(namespace, name)
+                .is_none_or(|e| e.kind() != store::COMPLETION)
+            {
                 removed
                     .entry(namespace.clone())
                     .or_default()
@@ -846,6 +850,7 @@ impl Replica {
         for (namespace, indexes) in &manifest.namespaces {
             let changed: Vec<(&String, &IndexEntry)> = indexes
                 .iter()
+                .filter(|(_, entry)| entry.kind() == store::COMPLETION)
                 .filter(|(name, entry)| {
                     let key = (namespace.clone(), (*name).clone());
                     !state.loaded.get(&key).is_some_and(|(ids, max_score)| {

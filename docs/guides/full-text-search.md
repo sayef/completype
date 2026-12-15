@@ -3,11 +3,8 @@
 `completype.fts` searches whole documents rather than completing a query: exact BM25 over named text
 fields, keyword and numeric filters, stored payloads, stemming, stop words, typo tolerance and phrases. It
 wraps the [`completype-fts`](https://crates.io/crates/completype-fts) crate, which Rust uses directly, and
-keeps an index in a local directory.
-
-!!! note "Experimental"
-    `completype.fts` and `completype-fts` may change in any release before 1.0. The segment format is
-    versioned, and older segments keep opening.
+keeps an index in a local directory or, [beside completion indexes](#in-a-database), in a completype
+database on local disk, S3, GCS or Azure. The segment format is versioned, and older segments keep opening.
 
 ## A first index
 
@@ -132,10 +129,56 @@ to an index of short texts and double one of long texts.
 `reader = index.reader()` and call `reader.search(...)`; `reader.get(id)` returns a stored payload and
 `len(reader)` counts the documents. Searches and commits release the GIL, so threads search in parallel.
 
+## In a database
+
+`Index.in_database` keeps a full-text index in a completype [database](configuration.md#database-options), on local disk or in
+a bucket, beside its completion indexes. It takes the same settings as `Index.open`, and they must match the
+index's first commit.
+
+```python
+import completype
+from completype import fts
+
+db = completype.Database("s3://my-bucket/catalog")
+statements = fts.Index.in_database(db, "statements", language="english", positions=True)
+
+with statements.writer() as w:
+    w.add("s1", {"body": "Ada Lovelace wrote the first program"}, keywords={"source": "wiki"})
+
+statements.sync()
+hits = statements.search("first program", filter=fts.Filter.keyword("source", "wiki"))
+```
+
+- **Writers.** Any number of processes write at once. Each commit adds one segment, a newer document
+  replaces an older one with the same id, and deletes are recorded in the new segment, so concurrent
+  commits rebase instead of conflicting.
+- **Readers.** `sync()` loads the latest version, downloading only segments it has not seen; `reader()` and
+  `search()` use the version last loaded. Call `sync()` on a timer, or before searching, as freshness
+  requires. `Database(url, cache_dir=...)` keeps downloaded segments on disk and memory-maps them.
+- **One commit for both kinds.** `writer.stage(txn)` moves a writer's changes into a completype
+  `Transaction`, so entities and their statements commit as one version:
+
+```python
+txn = db.begin()
+txn.append("entities", [{"id": 1, "text": "Ada Lovelace", "popularity": 0.9}])
+writer = statements.writer()
+writer.add("s2", {"body": "Ada Lovelace was born in London"})
+writer.stage(txn)
+txn.commit()
+```
+
+- **Compaction.** `compact()` merges the index's segments, by default into one; `fanout`, `max_segments`
+  and `max_hidden_fraction` select a tiered merge as for completion indexes. Run it from one process, such
+  as a scheduled job. `Database.cleanup` later removes the files no retained version uses.
+
+Completion replicas and collections skip full-text indexes, and a completion index never takes full-text
+segments, or the other way round.
+
 ## Rust
 
 ```sh
 cargo add completype-fts
+cargo add completype-fts --features aws-credentials,gcp,azure   # in a database on S3, GCS or Azure
 ```
 
 ```rust
@@ -166,6 +209,30 @@ let payloads = reader.documents(&hits);
 
 `Index::with_stop_words`, `with_positions` and `with_reordering` set the other options; the
 [API reference](https://docs.rs/completype-fts) lists them.
+
+In a database, `Index::new()` holds the settings without a directory. `index.batch()` collects changes,
+`Batch::stage` adds them to a `completype_store::Transaction`, and `Replica` keeps a reader on the latest
+version:
+
+```rust
+use completype_fts::{Index, Replica};
+use completype_store::{Database, Store};
+
+let database = Database::new(Store::open("s3://my-bucket/catalog").await?);
+let settings = Index::new();
+let mut batch = settings.batch();
+batch.add("s1", "Ada Lovelace wrote the first program");
+let mut txn = database.begin().await?;
+batch.stage(&mut txn, "default", "statements")?;
+txn.commit().await?;
+
+let replica = Replica::new(database, settings, "default", "statements");
+replica.sync().await?;
+let hits = replica.reader().search("first program", 10);
+```
+
+With `completype`, `Transaction::inner_mut` gives the transaction to stage into, so completion and full-text
+changes commit together, and `Database::inner` gives the database to read.
 
 ## Performance
 

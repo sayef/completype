@@ -24,7 +24,7 @@ mod store;
 pub use database::{
     claimed, now_ms, validate_name, CleanupPolicy, CleanupStats, CompactionPolicy, Database,
     IndexEntry, Indexes, Lease, Manifest, NamespaceTransaction, SegmentData, SegmentRef,
-    Transaction, BASE_LEVEL,
+    Transaction, BASE_LEVEL, COMPLETION, KIND,
 };
 pub use store::{backoff, block_on, spawn, BlockingStore, Load, ObjectInfo, Store};
 
