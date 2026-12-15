@@ -736,8 +736,7 @@ version = "0.2.7"
 dependencies = [
  "arc-swap",
  "async-trait",
- "aws-config",
- "aws-credential-types",
+ "completype-store",
  "completype-vector",
  "criterion",
  "fsst-rs",
@@ -755,7 +754,6 @@ dependencies = [
  "tokio",
  "tracing",
  "turbovec",
- "url",
  "uuid",
  "xxhash-rust",
  "zstd",
@@ -796,6 +794,24 @@ dependencies = [
  "pyo3",
  "pyo3-log",
  "tracing",
+]
+
+[[package]]
+name = "completype-store"
+version = "0.2.7"
+dependencies = [
+ "async-trait",
+ "aws-config",
+ "aws-credential-types",
+ "futures",
+ "object_store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]

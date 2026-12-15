@@ -12,7 +12,7 @@ semver_check = true
 name = "completype"
 changelog_update = true
 changelog_path = "CHANGELOG.md"
-changelog_include = ["completype-py", "completype-cli", "completype-vector", "completype-fts"]
+changelog_include = ["completype-py", "completype-cli", "completype-vector", "completype-fts", "completype-store"]
 publish = true
 git_tag_enable = true
 git_tag_name = "v{{ version }}"
@@ -27,6 +27,11 @@ publish = true
 # A dependency of the library, released with it at the same version.
 [[package]]
 name = "completype-vector"
+publish = true
+
+# Storage shared by the library and completype-fts, released with them at the same version.
+[[package]]
+name = "completype-store"
 publish = true
 
 # Released with the library at the same version; completype.fts wraps it.

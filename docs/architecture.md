@@ -168,7 +168,9 @@ id, and merge by the same order.
 
 ## Databases
 
-A database is a prefix in an object store. The layout follows [Lance](https://github.com/lancedb/lance):
+Databases live in the `completype-store` crate, which knows nothing of the segment format: completion
+segments and other formats implement its `SegmentData` and `Load` traits, and share one manifest. A
+database is a prefix in an object store. The layout follows [Lance](https://github.com/lancedb/lance):
 
 ```
 _versions/00000000000000000001.json    manifest: indexes -> segments, metadata, parent version
@@ -217,7 +219,7 @@ Build and compaction peaks belong to the ingestor, so run ingestors outside serv
 
 ## Storage backends
 
-Stores go through [`object_store`](https://crates.io/crates/object_store): local paths, `file://`,
+Stores are `completype-store`'s `Store`, over [`object_store`](https://crates.io/crates/object_store): local paths, `file://`,
 `memory://`, `s3://`, `gs://` and `az://`.
 
 - **S3 credentials.** With `aws-credentials`, they resolve through the AWS SDK chain: environment,
