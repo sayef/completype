@@ -55,8 +55,8 @@ mod segment;
 #[cfg(all(test, feature = "store"))]
 mod sim;
 mod staged;
-#[cfg(feature = "store")]
-mod store;
+#[cfg(all(test, feature = "store"))]
+mod store_tests;
 mod text;
 mod threads;
 mod trie;
@@ -68,13 +68,15 @@ pub use client::{
     Optimize, Query,
 };
 #[cfg(feature = "store")]
+pub use completype_store::{block_on, BlockingStore, ObjectInfo, Store};
+#[cfg(feature = "store")]
 #[doc(hidden)]
 pub use database::validate_name;
 #[cfg(feature = "store")]
 pub use database::{
-    CleanupPolicy, CleanupStats, CompactionPolicy, Database, DatabaseNamespace, FollowStatus,
-    Follower, IndexEntry, Lease, Manifest, NamespaceTransaction, Replica, SegmentRef, Transaction,
-    BASE_LEVEL,
+    BlockingSegmentStore, CleanupPolicy, CleanupStats, CompactionPolicy, Database,
+    DatabaseNamespace, FollowStatus, Follower, IndexEntry, Lease, Manifest, NamespaceTransaction,
+    Replica, SegmentRef, SegmentStore, Transaction, BASE_LEVEL,
 };
 #[doc(hidden)]
 pub use dict::Dictionary;
@@ -92,8 +94,6 @@ pub use search::{AliasSuggestion, MatchKind, SearchOptions, Suggestion};
 #[doc(hidden)]
 pub use segment::Layout;
 pub use segment::{BuildOptions, Segment, SegmentBuilder, SegmentWriter};
-#[cfg(feature = "store")]
-pub use store::{block_on, BlockingStore, ObjectInfo, Store};
 
 #[derive(Debug)]
 #[non_exhaustive]
@@ -248,6 +248,40 @@ impl From<std::io::Error> for Error {
 impl From<fst::Error> for Error {
     fn from(e: fst::Error) -> Self {
         Self::Fst(e)
+    }
+}
+
+#[cfg(feature = "store")]
+impl From<completype_store::Error> for Error {
+    fn from(e: completype_store::Error) -> Self {
+        use completype_store::Error as E;
+        match e {
+            E::Io(e) => Self::Io(e),
+            E::Corrupt(m) => Self::Corrupt(m),
+            E::InvalidInput(m) => Self::InvalidInput(m),
+            E::NotFound(m) => Self::NotFound(m),
+            E::Conflict(m) => Self::Conflict(m),
+            E::OutcomeUnknown(m) => Self::OutcomeUnknown(m),
+            E::Store(e) => Self::Store(e),
+            e => Self::Corrupt(e.to_string()),
+        }
+    }
+}
+
+#[cfg(feature = "store")]
+impl From<Error> for completype_store::Error {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::Io(e) => Self::Io(e),
+            Error::Corrupt(m) => Self::Corrupt(m),
+            Error::NotFound(m) => Self::NotFound(m),
+            Error::Conflict(m) => Self::Conflict(m),
+            Error::OutcomeUnknown(m) => Self::OutcomeUnknown(m),
+            Error::Store(e) => Self::Store(e),
+            Error::Fst(e) => Self::Corrupt(e.to_string()),
+            Error::InvalidInput(m) => Self::InvalidInput(m),
+            e => Self::InvalidInput(e.to_string()),
+        }
     }
 }
 

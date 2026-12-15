@@ -51,6 +51,7 @@ assert_eq!((hits[0].id, hits[0].kind), (1, MatchKind::Abbreviation));
 | [`Ingestor`](https://docs.rs/completype/latest/completype/struct.Ingestor.html), [`IngestStep`](https://docs.rs/completype/latest/completype/enum.IngestStep.html) | `store` | The lease-elected committer of change sets, and the result of a round. |
 | [`CompactionPolicy`](https://docs.rs/completype/latest/completype/struct.CompactionPolicy.html), [`CleanupPolicy`](https://docs.rs/completype/latest/completype/struct.CleanupPolicy.html) | `store` | Maintenance settings. |
 | [`Store`](https://docs.rs/completype/latest/completype/struct.Store.html), [`BlockingStore`](https://docs.rs/completype/latest/completype/struct.BlockingStore.html) | `store` | Object-store access, async and blocking. |
+| [`SegmentStore`](https://docs.rs/completype/latest/completype/trait.SegmentStore.html), [`BlockingSegmentStore`](https://docs.rs/completype/latest/completype/trait.BlockingSegmentStore.html) | `store` | `put_segment`, `get_segment` and `get_immutable_segment` on a `Store` or `BlockingStore`; import the trait to call them. |
 
 ```rust
 use std::{sync::Arc, time::Duration};

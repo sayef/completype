@@ -1,0 +1,42 @@
+[package]
+name = "completype-store"
+description = "Versioned, serverless storage of immutable segment files on local disk, S3, GCS or Azure, shared by completype and completype-fts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/completype-store"
+readme = "README.md"
+keywords = ["object-storage", "s3", "serverless", "manifest", "search"]
+categories = ["database-implementations", "filesystem"]
+
+[package.metadata.docs.rs]
+features = ["aws-credentials", "gcp", "azure"]
+
+[dependencies]
+async-trait = { version = "0.1", optional = true }
+aws-config = { version = "1", optional = true, default-features = false, features = ["behavior-version-latest", "credentials-process", "rt-tokio", "sso", "default-https-client"] }
+aws-credential-types = { version = "1", optional = true }
+futures = { version = "0.3", default-features = false, features = ["std"] }
+object_store = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[features]
+default = []
+aws = ["object_store/aws"]
+gcp = ["object_store/gcp"]
+azure = ["object_store/azure"]
+# Resolve S3 credentials through the AWS SDK chain (profiles, SSO, web identity, ECS, IMDS).
+aws-credentials = ["aws", "dep:aws-config", "dep:aws-credential-types", "dep:async-trait"]
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }

@@ -388,7 +388,7 @@ impl Ingestor {
     /// Releases the lease so another process can take over at once.
     pub async fn release(mut self) -> Result<(), Error> {
         match self.lease.take() {
-            Some(lease) => lease.release().await,
+            Some(lease) => Ok(lease.release().await?),
             None => Ok(()),
         }
     }

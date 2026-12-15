@@ -29,26 +29,23 @@ rapidfuzz = "0.5"
 zstd = "0.14"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 fsst-rs = "0.7"
-async-trait = { version = "0.1", optional = true }
-aws-config = { version = "1", optional = true, default-features = false, features = ["behavior-version-latest", "credentials-process", "rt-tokio", "sso", "default-https-client"] }
-aws-credential-types = { version = "1", optional = true }
+completype-store = { path = "../completype-store", version = "0.2.7", optional = true }
 futures = { version = "0.3", optional = true, default-features = false, features = ["std"] }
 object_store = { version = "0.14", optional = true }
 serde = { version = "1", optional = true, features = ["derive"] }
 serde_json = { version = "1", optional = true, features = ["float_roundtrip"] }
 uuid = { version = "1", optional = true, features = ["v4"] }
 tokio = { version = "1", optional = true, features = ["rt-multi-thread", "net", "time"] }
-url = { version = "2", optional = true }
 
 [features]
 default = []
 # Segment and object storage on the local file system or behind a URL.
-store = ["dep:object_store", "dep:tokio", "dep:futures", "dep:url", "dep:serde", "dep:serde_json", "dep:uuid"]
-aws = ["store", "object_store/aws"]
-gcp = ["store", "object_store/gcp"]
-azure = ["store", "object_store/azure"]
+store = ["dep:completype-store", "dep:object_store", "dep:tokio", "dep:futures", "dep:serde", "dep:serde_json", "dep:uuid"]
+aws = ["store", "completype-store/aws"]
+gcp = ["store", "completype-store/gcp"]
+azure = ["store", "completype-store/azure"]
 # Resolve S3 credentials through the AWS SDK chain (profiles, SSO, web identity, ECS, IMDS).
-aws-credentials = ["aws", "dep:aws-config", "dep:aws-credential-types", "dep:async-trait"]
+aws-credentials = ["aws", "completype-store/aws-credentials"]
 
 [dev-dependencies]
 turbovec = "1.0.0"

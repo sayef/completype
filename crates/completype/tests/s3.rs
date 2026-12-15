@@ -4,7 +4,9 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use completype::{BlockingStore, Document, Error, Index, IndexOptions, Segment};
+use completype::{
+    BlockingSegmentStore, BlockingStore, Document, Error, Index, IndexOptions, Segment,
+};
 
 #[test]
 fn s3_round_trip() {

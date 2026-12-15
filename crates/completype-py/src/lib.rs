@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use completype_rs::BlockingSegmentStore;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -58,7 +59,8 @@ fn match_kind(py: Python<'_>, kind: completype_rs::MatchKind) -> PyResult<Py<PyA
         .ok_or_else(|| invalid(format!("unknown match kind {}", kind.as_str())))
 }
 
-fn to_py_err(e: completype_rs::Error) -> PyErr {
+fn to_py_err(e: impl Into<completype_rs::Error>) -> PyErr {
+    let e = e.into();
     // Not-found errors carry what was missing and what exists, as attributes.
     match &e {
         completype_rs::Error::NamespaceNotFound { name, available } => {

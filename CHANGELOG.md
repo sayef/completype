@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `completype-store`, a new crate holding the storage layer: `Store`, `Database`, `Transaction`,
+  cleanup and leases, independent of the segment format through its `SegmentData` and `Load` traits.
+  completype uses it unchanged, and completype-fts will commit to the same databases.
+
+### Changed
+
+- Segment reads and writes on a store moved to the `SegmentStore` and `BlockingSegmentStore` traits:
+  import them to call `put_segment`, `get_segment` and `get_immutable_segment`. The Python API is
+  unchanged, and so are existing databases.
+
 ## [0.2.7](https://github.com/sayef/completype/compare/v0.2.6...v0.2.7) - 2026-12-12
 
 ### Added

@@ -15,10 +15,10 @@ use crate::engine::{layered_complete, layered_complete_aliases};
 use crate::hybrid::HybridOptions;
 use crate::search::{MatchKind, SearchOptions, Suggestion};
 use crate::segment::BuildOptions;
-use crate::store::block_on;
 use crate::{
     AliasKind, Document, Engine, Error, Index, IndexOptions, MatchDetails, DEFAULT_NAMESPACE,
 };
+use completype_store::block_on;
 
 /// How a client connects and follows its database.
 #[derive(Clone, Debug)]
@@ -584,7 +584,7 @@ impl Collection {
         };
         if start {
             // Spawned, so a caller that stops waiting cannot strand the writes queued behind it.
-            crate::store::spawn(commit_groups(self.inner.clone(), self.namespace.clone()));
+            completype_store::spawn(commit_groups(self.inner.clone(), self.namespace.clone()));
         }
         let version = receiver
             .await

@@ -45,15 +45,6 @@ impl Rng {
     }
 }
 
-thread_local! {
-    static JITTER: RefCell<Option<Rng>> = const { RefCell::new(None) };
-}
-
-/// A draw below `n` from the simulation's seeded source, when one runs on this thread.
-pub(crate) fn draw(n: u64) -> Option<u64> {
-    JITTER.with(|j| j.borrow_mut().as_mut().map(|rng| rng.below(n)))
-}
-
 /// How [`FaultStore`] answers a write.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Fault {
@@ -386,7 +377,7 @@ pub(crate) fn run(seed: u64) -> Result<Vec<String>, String> {
         .start_paused(true)
         .build()
         .unwrap();
-    JITTER.with(|j| *j.borrow_mut() = Some(Rng::new(seed ^ 0x5EED)));
+    completype_store::testing::set_jitter(Some(seed ^ 0x5EED));
     let store = FaultStore::random(seed);
     let database = store.database();
     let log: Log = Rc::default();
@@ -410,7 +401,7 @@ pub(crate) fn run(seed: u64) -> Result<Vec<String>, String> {
         let log = std::mem::take(&mut *log.borrow_mut());
         check(&database, &log).await
     });
-    JITTER.with(|j| *j.borrow_mut() = None);
+    completype_store::testing::set_jitter(None);
     result.map(|()| store.trace.lock().unwrap().clone())
 }
 
