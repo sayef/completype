@@ -236,6 +236,19 @@ still slower than tantivy's. See the
 [full-text search guide](https://completype.pages.dev/guides/full-text-search/) and
 [Benchmarks](https://completype.pages.dev/benchmarks/#full-text-search).
 
+A full-text collection lives in the same database as completion collections, with the same client:
+
+```python
+import completype
+
+client = completype.Client("s3://my-bucket/catalog")
+songs = client.get_or_create_collection("songs-text", kind="full_text", language="english")
+songs.add([{"id": "dancing", "text": {"title": "Dancing Queen", "artist": "ABBA"}, "keywords": {"genre": "pop"}}])
+songs.search("queen dances", fields={"title": 3.0, "artist": 1.0})
+```
+
+Or in a local directory, without a database:
+
 ```python
 from completype import fts
 

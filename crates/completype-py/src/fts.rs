@@ -167,7 +167,7 @@ struct Index {
     path: PathBuf,
 }
 
-/// Applies the analysis and search settings shared by `Index.open` and `Index.in_database`.
+/// Applies the analysis and search settings shared by `Index.open` and full-text collections.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn configure(
     mut index: fts::Index,

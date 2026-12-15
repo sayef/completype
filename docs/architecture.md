@@ -169,8 +169,11 @@ id, and merge by the same order.
 ## Databases
 
 Databases live in the `completype-store` crate, which knows nothing of the segment format: completion
-segments and other formats implement its `SegmentData` and `Load` traits, and share one manifest. A
-database is a prefix in an object store. The layout follows [Lance](https://github.com/lancedb/lance):
+segments and other formats implement its `SegmentData` and `Load` traits, and share one manifest. Each
+index records its format as `kind` metadata (absent for completion), and a commit never mixes formats within
+an index. Full-text segments list the ids they delete from older segments, and readers hide an older
+document whose id a newer segment holds or deletes, so full-text writers only append, as completion
+writers do. A database is a prefix in an object store. The layout follows [Lance](https://github.com/lancedb/lance):
 
 ```
 _versions/00000000000000000001.json    manifest: indexes -> segments, metadata, parent version
@@ -209,7 +212,9 @@ Many writers committing directly contend on the manifest. Instead:
 ### Replicas
 
 A `Replica` polls for newer manifests. It lists only keys after its current version, downloads only
-segments it does not hold, rebuilds only the changed indexes, and publishes them to an `Engine`.
+segments it does not hold, rebuilds only the changed indexes, and publishes them to an `Engine`. With the
+`fts` feature it loads full-text indexes in the same pass; on appended segments it keeps the deletions it
+already computed and checks only the new ids.
 
 It publishes one namespace at a time, all of its changed indexes in one step, and releases replaced
 segments before loading the next namespace. Serving memory therefore holds at most one namespace twice,

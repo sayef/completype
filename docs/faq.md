@@ -20,8 +20,9 @@ Yes: [`completype-fts`](guides/full-text-search.md), `completype.fts` in Python,
 embedded full-text engine with exact BM25, weighted fields, keyword and numeric filters, stored payloads,
 typo tolerance, stemming, stop words and phrases. It returns the same BM25 results as tantivy and Lucene,
 keeps more of its relevance with typos, and searches faster than tantivy once its segments are merged
-([benchmarks](benchmarks.md#full-text-search)). It has no facet counts or sorting by a field yet, and its
-indexes live in a local directory rather than a bucket.
+([benchmarks](benchmarks.md#full-text-search)). It has no facet counts or sorting by a field yet. Its
+indexes live in a local directory, or as full-text collections in the same database as completion
+collections, on local disk or in a bucket.
 
 ## How do several writers avoid conflicts without a server?
 
