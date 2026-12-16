@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "completype"
-version = "0.2.7"
+version = "0.3.0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "completype-cli"
-version = "0.2.7"
+version = "0.3.0"
 dependencies = [
  "clap",
  "completype",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "completype-fts"
-version = "0.2.7"
+version = "0.3.0"
 dependencies = [
  "completype-store",
  "frostem",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "completype-py"
-version = "0.2.7"
+version = "0.3.0"
 dependencies = [
  "completype",
  "completype-fts",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "completype-store"
-version = "0.2.7"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -820,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "completype-vector"
-version = "0.2.7"
+version = "0.3.0"
 dependencies = [
  "turbovec",
 ]

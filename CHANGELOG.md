@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/sayef/completype/compare/v0.2.7...v0.3.0) - 2026-12-16
+
 ### Added
 
 - `completype-store`, a new crate holding the storage layer: `Store`, `Database`, `Transaction`,
