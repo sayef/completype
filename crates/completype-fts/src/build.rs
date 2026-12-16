@@ -56,6 +56,7 @@ pub struct SegmentBuilder {
     reorder: bool,
     positions: bool,
     dropped: Vec<u32>,
+    tombstones: Vec<String>,
 }
 
 fn field_index<T>(
@@ -225,6 +226,16 @@ impl SegmentBuilder {
     }
 
     /// Leaves out a document added earlier, by its position in adding order.
+    /// Records that `id` is deleted from older segments of a database index.
+    pub fn delete(&mut self, id: impl Into<String>) {
+        self.tombstones.push(id.into());
+    }
+
+    /// Ids recorded with [`SegmentBuilder::delete`].
+    pub fn deletes(&self) -> usize {
+        self.tombstones.len()
+    }
+
     pub fn drop_document(&mut self, doc: u32) {
         self.dropped.push(doc);
     }
@@ -562,6 +573,15 @@ impl SegmentBuilder {
         let numbers = numeric_section(&mut self.numbers, &mut fields);
         let (stored_index, stored) = stored::write(&self.stored, docs);
 
+        self.tombstones.sort_unstable();
+        self.tombstones.dedup();
+        let mut tombstones = Vec::new();
+        if !self.tombstones.is_empty() {
+            write_varint(&mut tombstones, self.tombstones.len() as u32);
+            for id in &self.tombstones {
+                write_str(&mut tombstones, id);
+            }
+        }
         let sections = [
             norms,
             id_offsets,
@@ -579,6 +599,7 @@ impl SegmentBuilder {
             stored,
             position_terms,
             positions,
+            tombstones,
         ];
         let mut out = Vec::with_capacity(HEADER_LEN + sections.iter().map(Vec::len).sum::<usize>());
         out.extend_from_slice(MAGIC);

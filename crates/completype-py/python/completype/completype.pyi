@@ -1,9 +1,10 @@
 from collections.abc import Buffer, Callable, Iterable, Mapping, Sequence
 from os import PathLike
 from types import TracebackType
-from typing import Any, Literal, Self, TypedDict
+from typing import Any, Literal, Self, TypedDict, overload
 
 from ._types import MatchKind
+from .fts import Fields, Filter, Hit, Keywords, Numbers, Reader, Stored, Text
 
 __version__: str
 
@@ -603,32 +604,117 @@ class Collection:
     def optimize(self) -> int | None: ...
     def stats(self) -> CollectionStats: ...
 
+class TextDocument(TypedDict, total=False):
+    """A document for `TextCollection.add`; only `id` is required."""
+
+    id: str
+    text: Text
+    keywords: Keywords
+    numbers: Numbers
+    stored: Stored
+
+class TextCollection:
+    """Named documents ranked by BM25, from `create_collection(kind="full_text")`: add, delete and search them."""
+    @property
+    def name(self) -> str: ...
+    @property
+    def namespace(self) -> str: ...
+    @property
+    def language(self) -> str | None:
+        """The stemming language, or `None` when words are not stemmed."""
+    def add(self, documents: Iterable[TextDocument]) -> int:
+        """Adds documents, replacing any with the same id; durable on return. Returns the new version."""
+    def delete(self, ids: Sequence[str]) -> int: ...
+    def search(
+        self,
+        query: str,
+        limit: int = 10,
+        *,
+        fields: Fields | None = None,
+        filter: Filter | None = None,
+        typos: bool = True,
+        stored: bool = True,
+    ) -> list[Hit]:
+        """`fts.Reader.search` on the version this client last synced."""
+    def get(self, id: str) -> bytes | None:
+        """The stored payload of document `id`, or `None` if it has none or does not exist."""
+    def reader(self) -> Reader:
+        """A snapshot of the version this client last synced."""
+    def optimize(self) -> int | None: ...
+    def stats(self) -> CollectionStats: ...
+
 class ClientNamespace:
     """The collections of one namespace."""
     @property
     def name(self) -> str: ...
     def collections(self) -> list[str]: ...
-    def collection(self, name: str) -> Collection: ...
+    def collection(self, name: str) -> Collection:
+        """An existing completion collection."""
+    def text_collection(self, name: str) -> TextCollection:
+        """An existing full-text collection."""
+    @overload
     def create_collection(
         self,
         name: str,
         *,
+        kind: Literal["completion"] = "completion",
         optimize: OptimizeKind = "auto",
         fanout: int = 4,
         max_segments: int = 16,
         max_hidden_fraction: float = 0.25,
         min_interval: float = 30.0,
-    ) -> Collection: ...
+    ) -> Collection:
+        """A new collection. `kind="full_text"` makes a `TextCollection`, analysed as `language`, `keep_accents`,
+        `stop_words`, `reordering`, `first_letter_typos` and `positions` say (see `fts.Index.open`), fixed from
+        then on."""
+    @overload
+    def create_collection(
+        self,
+        name: str,
+        *,
+        kind: Literal["full_text"],
+        optimize: OptimizeKind = "auto",
+        fanout: int = 4,
+        max_segments: int = 16,
+        max_hidden_fraction: float = 0.25,
+        min_interval: float = 30.0,
+        language: str | None = None,
+        keep_accents: bool | None = None,
+        stop_words: str | Sequence[str] | None = None,
+        reordering: Literal["never", "on_merge", "always"] = "on_merge",
+        first_letter_typos: bool = False,
+        positions: bool | None = None,
+    ) -> TextCollection: ...
+    @overload
     def get_or_create_collection(
         self,
         name: str,
         *,
+        kind: Literal["completion"] = "completion",
         optimize: OptimizeKind = "auto",
         fanout: int = 4,
         max_segments: int = 16,
         max_hidden_fraction: float = 0.25,
         min_interval: float = 30.0,
     ) -> Collection: ...
+    @overload
+    def get_or_create_collection(
+        self,
+        name: str,
+        *,
+        kind: Literal["full_text"],
+        optimize: OptimizeKind = "auto",
+        fanout: int = 4,
+        max_segments: int = 16,
+        max_hidden_fraction: float = 0.25,
+        min_interval: float = 30.0,
+        language: str | None = None,
+        keep_accents: bool | None = None,
+        stop_words: str | Sequence[str] | None = None,
+        reordering: Literal["never", "on_merge", "always"] = "on_merge",
+        first_letter_typos: bool = False,
+        positions: bool | None = None,
+    ) -> TextCollection: ...
     def drop_collection(self, name: str) -> None: ...
     def __getitem__(self, name: str) -> Collection: ...
 
@@ -650,27 +736,73 @@ class Client:
     ) -> None: ...
     def namespace(self, name: str) -> ClientNamespace: ...
     def collections(self) -> list[str]: ...
-    def collection(self, name: str) -> Collection: ...
+    def collection(self, name: str) -> Collection:
+        """An existing completion collection."""
+    def text_collection(self, name: str) -> TextCollection:
+        """An existing full-text collection."""
+    @overload
     def create_collection(
         self,
         name: str,
         *,
+        kind: Literal["completion"] = "completion",
         optimize: OptimizeKind = "auto",
         fanout: int = 4,
         max_segments: int = 16,
         max_hidden_fraction: float = 0.25,
         min_interval: float = 30.0,
-    ) -> Collection: ...
+    ) -> Collection:
+        """A new collection. `kind="full_text"` makes a `TextCollection`, analysed as `language`, `keep_accents`,
+        `stop_words`, `reordering`, `first_letter_typos` and `positions` say (see `fts.Index.open`), fixed from
+        then on."""
+    @overload
+    def create_collection(
+        self,
+        name: str,
+        *,
+        kind: Literal["full_text"],
+        optimize: OptimizeKind = "auto",
+        fanout: int = 4,
+        max_segments: int = 16,
+        max_hidden_fraction: float = 0.25,
+        min_interval: float = 30.0,
+        language: str | None = None,
+        keep_accents: bool | None = None,
+        stop_words: str | Sequence[str] | None = None,
+        reordering: Literal["never", "on_merge", "always"] = "on_merge",
+        first_letter_typos: bool = False,
+        positions: bool | None = None,
+    ) -> TextCollection: ...
+    @overload
     def get_or_create_collection(
         self,
         name: str,
         *,
+        kind: Literal["completion"] = "completion",
         optimize: OptimizeKind = "auto",
         fanout: int = 4,
         max_segments: int = 16,
         max_hidden_fraction: float = 0.25,
         min_interval: float = 30.0,
     ) -> Collection: ...
+    @overload
+    def get_or_create_collection(
+        self,
+        name: str,
+        *,
+        kind: Literal["full_text"],
+        optimize: OptimizeKind = "auto",
+        fanout: int = 4,
+        max_segments: int = 16,
+        max_hidden_fraction: float = 0.25,
+        min_interval: float = 30.0,
+        language: str | None = None,
+        keep_accents: bool | None = None,
+        stop_words: str | Sequence[str] | None = None,
+        reordering: Literal["never", "on_merge", "always"] = "on_merge",
+        first_letter_typos: bool = False,
+        positions: bool | None = None,
+    ) -> TextCollection: ...
     def drop_collection(self, name: str) -> None: ...
     def sync(self) -> int | None: ...
     @property

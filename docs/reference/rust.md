@@ -115,7 +115,7 @@ async fn main() -> Result<(), completype::Error> {
 
 ## Full-text search
 
-`completype-fts` is a separate, experimental crate; its reference is on
+`completype-fts` is a separate crate, and `completype-store` holds the storage both share; their references are on [docs.rs/completype-store](https://docs.rs/completype-store) and
 [docs.rs/completype-fts](https://docs.rs/completype-fts), and the
 [full-text search guide](../guides/full-text-search.md#rust) shows it in use.
 

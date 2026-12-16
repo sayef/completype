@@ -1,4 +1,5 @@
-"""Experimental full-text search: BM25, filters, stemming and typo tolerance. The API may change in any release."""
+"""Full-text search: BM25, filters, stemming and typo tolerance. An index lives in a directory here, or in a
+database as a `TextCollection` from `Client.create_collection(kind="full_text")`."""
 
 from collections.abc import Mapping, Sequence
 from os import PathLike

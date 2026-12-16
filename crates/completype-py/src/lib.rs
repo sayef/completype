@@ -2966,59 +2966,96 @@ impl Client {
         self.default_namespace().collections(py)
     }
 
-    /// An existing collection of the default namespace; `LayerNotFoundError` if there is none.
+    /// An existing completion collection of the default namespace; `LayerNotFoundError` if there is none.
     fn collection(&self, py: Python<'_>, name: &str) -> PyResult<Collection> {
         self.default_namespace().collection(py, name)
     }
 
+    /// An existing full-text collection of the default namespace.
+    fn text_collection(&self, py: Python<'_>, name: &str) -> PyResult<fts::TextCollection> {
+        self.default_namespace().text_collection(py, name)
+    }
+
     /// A new collection of the default namespace; see `ClientNamespace.create_collection`.
     #[pyo3(signature = (
-        name, *, optimize = "auto", fanout = 4, max_segments = 16, max_hidden_fraction = 0.25, min_interval = 30.0,
+        name, *, kind = "completion", optimize = "auto", fanout = 4, max_segments = 16, max_hidden_fraction = 0.25, min_interval = 30.0,
+        language = None, keep_accents = None, stop_words = None, reordering = "on_merge", first_letter_typos = false, positions = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn create_collection(
         &self,
         py: Python<'_>,
         name: &str,
+        kind: &str,
         optimize: &str,
         fanout: usize,
         max_segments: usize,
         max_hidden_fraction: f64,
         min_interval: f64,
-    ) -> PyResult<Collection> {
-        self.default_namespace().create_collection(
+        language: Option<&str>,
+        keep_accents: Option<bool>,
+        stop_words: Option<&Bound<'_, PyAny>>,
+        reordering: &str,
+        first_letter_typos: bool,
+        positions: Option<bool>,
+    ) -> PyResult<Py<PyAny>> {
+        self.default_namespace().open_collection(
+            Open::Create,
             py,
             name,
+            kind,
             optimize,
             fanout,
             max_segments,
             max_hidden_fraction,
             min_interval,
+            language,
+            keep_accents,
+            stop_words,
+            reordering,
+            first_letter_typos,
+            positions,
         )
     }
 
     #[pyo3(signature = (
-        name, *, optimize = "auto", fanout = 4, max_segments = 16, max_hidden_fraction = 0.25, min_interval = 30.0,
+        name, *, kind = "completion", optimize = "auto", fanout = 4, max_segments = 16, max_hidden_fraction = 0.25, min_interval = 30.0,
+        language = None, keep_accents = None, stop_words = None, reordering = "on_merge", first_letter_typos = false, positions = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn get_or_create_collection(
         &self,
         py: Python<'_>,
         name: &str,
+        kind: &str,
         optimize: &str,
         fanout: usize,
         max_segments: usize,
         max_hidden_fraction: f64,
         min_interval: f64,
-    ) -> PyResult<Collection> {
-        self.default_namespace().get_or_create_collection(
+        language: Option<&str>,
+        keep_accents: Option<bool>,
+        stop_words: Option<&Bound<'_, PyAny>>,
+        reordering: &str,
+        first_letter_typos: bool,
+        positions: Option<bool>,
+    ) -> PyResult<Py<PyAny>> {
+        self.default_namespace().open_collection(
+            Open::GetOrCreate,
             py,
             name,
+            kind,
             optimize,
             fanout,
             max_segments,
             max_hidden_fraction,
             min_interval,
+            language,
+            keep_accents,
+            stop_words,
+            reordering,
+            first_letter_typos,
+            positions,
         )
     }
 
@@ -3070,66 +3107,106 @@ impl ClientNamespace {
             .map_err(to_py_err)
     }
 
-    /// An existing collection; `LayerNotFoundError` if there is none of that name.
+    /// An existing completion collection; `LayerNotFoundError` if there is none of that name.
     fn collection(&self, py: Python<'_>, name: &str) -> PyResult<Collection> {
         py.detach(|| completype_rs::block_on(self.0.collection(name)))
             .map(Collection)
             .map_err(to_py_err)
     }
 
-    /// A new collection. `optimize="auto"` compacts after writes once segments pile up, at most every
-    /// `min_interval` seconds; `"off"` leaves it to `Collection.optimize()`.
+    /// An existing full-text collection; `LayerNotFoundError` if there is none of that name.
+    fn text_collection(&self, py: Python<'_>, name: &str) -> PyResult<fts::TextCollection> {
+        py.detach(|| completype_rs::block_on(self.0.text_collection(name)))
+            .map(fts::TextCollection)
+            .map_err(to_py_err)
+    }
+
+    /// A new collection. `kind="completion"` completes what is typed; `kind="full_text"` ranks whole
+    /// documents by BM25, analysed as `language`, `keep_accents`, `stop_words`, `reordering`,
+    /// `first_letter_typos` and `positions` say (see `fts.Index.open`), which stay fixed.
+    /// `optimize="auto"` compacts after writes once segments pile up, at most every `min_interval`
+    /// seconds; `"off"` leaves it to `optimize()`.
     #[pyo3(signature = (
-        name, *, optimize = "auto", fanout = 4, max_segments = 16, max_hidden_fraction = 0.25, min_interval = 30.0,
+        name, *, kind = "completion", optimize = "auto", fanout = 4, max_segments = 16, max_hidden_fraction = 0.25, min_interval = 30.0,
+        language = None, keep_accents = None, stop_words = None, reordering = "on_merge", first_letter_typos = false, positions = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn create_collection(
         &self,
         py: Python<'_>,
         name: &str,
+        kind: &str,
         optimize: &str,
         fanout: usize,
         max_segments: usize,
         max_hidden_fraction: f64,
         min_interval: f64,
-    ) -> PyResult<Collection> {
-        let setting = optimize_setting(
+        language: Option<&str>,
+        keep_accents: Option<bool>,
+        stop_words: Option<&Bound<'_, PyAny>>,
+        reordering: &str,
+        first_letter_typos: bool,
+        positions: Option<bool>,
+    ) -> PyResult<Py<PyAny>> {
+        self.open_collection(
+            Open::Create,
+            py,
+            name,
+            kind,
             optimize,
             fanout,
             max_segments,
             max_hidden_fraction,
             min_interval,
-        )?;
-        py.detach(|| completype_rs::block_on(self.0.create_collection(name, setting)))
-            .map(Collection)
-            .map_err(to_py_err)
+            language,
+            keep_accents,
+            stop_words,
+            reordering,
+            first_letter_typos,
+            positions,
+        )
     }
 
     /// The collection of that name, created with these settings if it does not exist yet.
     #[pyo3(signature = (
-        name, *, optimize = "auto", fanout = 4, max_segments = 16, max_hidden_fraction = 0.25, min_interval = 30.0,
+        name, *, kind = "completion", optimize = "auto", fanout = 4, max_segments = 16, max_hidden_fraction = 0.25, min_interval = 30.0,
+        language = None, keep_accents = None, stop_words = None, reordering = "on_merge", first_letter_typos = false, positions = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn get_or_create_collection(
         &self,
         py: Python<'_>,
         name: &str,
+        kind: &str,
         optimize: &str,
         fanout: usize,
         max_segments: usize,
         max_hidden_fraction: f64,
         min_interval: f64,
-    ) -> PyResult<Collection> {
-        let setting = optimize_setting(
+        language: Option<&str>,
+        keep_accents: Option<bool>,
+        stop_words: Option<&Bound<'_, PyAny>>,
+        reordering: &str,
+        first_letter_typos: bool,
+        positions: Option<bool>,
+    ) -> PyResult<Py<PyAny>> {
+        self.open_collection(
+            Open::GetOrCreate,
+            py,
+            name,
+            kind,
             optimize,
             fanout,
             max_segments,
             max_hidden_fraction,
             min_interval,
-        )?;
-        py.detach(|| completype_rs::block_on(self.0.get_or_create_collection(name, setting)))
-            .map(Collection)
-            .map_err(to_py_err)
+            language,
+            keep_accents,
+            stop_words,
+            reordering,
+            first_letter_typos,
+            positions,
+        )
     }
 
     fn drop_collection(&self, py: Python<'_>, name: &str) -> PyResult<()> {
@@ -3144,6 +3221,123 @@ impl ClientNamespace {
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!("ClientNamespace({})", py_repr(py, self.0.name())?))
     }
+}
+
+enum Open {
+    Create,
+    GetOrCreate,
+}
+
+enum Either {
+    Completion(completype_rs::Collection),
+    Text(completype_rs::TextCollection),
+}
+
+impl Either {
+    fn into_py(self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(match self {
+            Either::Completion(c) => Py::new(py, Collection(c))?.into_any(),
+            Either::Text(c) => Py::new(py, fts::TextCollection(c))?.into_any(),
+        })
+    }
+}
+
+impl ClientNamespace {
+    #[allow(clippy::too_many_arguments)]
+    fn open_collection(
+        &self,
+        open: Open,
+        py: Python<'_>,
+        name: &str,
+        kind: &str,
+        optimize: &str,
+        fanout: usize,
+        max_segments: usize,
+        max_hidden_fraction: f64,
+        min_interval: f64,
+        language: Option<&str>,
+        keep_accents: Option<bool>,
+        stop_words: Option<&Bound<'_, PyAny>>,
+        reordering: &str,
+        first_letter_typos: bool,
+        positions: Option<bool>,
+    ) -> PyResult<Py<PyAny>> {
+        let setting = optimize_setting(
+            optimize,
+            fanout,
+            max_segments,
+            max_hidden_fraction,
+            min_interval,
+        )?;
+        let text = language.is_some()
+            || keep_accents.is_some()
+            || stop_words.is_some_and(|s| !s.is_none())
+            || reordering != "on_merge"
+            || first_letter_typos
+            || positions.is_some();
+        let opened = match kind {
+            "completion" if text => return Err(invalid(
+                "language, keep_accents, stop_words, reordering, first_letter_typos and positions \
+                     apply to kind=\"full_text\" collections",
+            )),
+            "completion" => py.detach(|| {
+                completype_rs::block_on(async {
+                    match open {
+                        Open::Create => self.0.create_collection(name, setting).await,
+                        Open::GetOrCreate => self.0.get_or_create_collection(name, setting).await,
+                    }
+                })
+                .map(Either::Completion)
+            }),
+            "full_text" => {
+                let settings = fts::configure(
+                    completype_rs::fts::Index::new(),
+                    language,
+                    keep_accents,
+                    stop_words,
+                    reordering,
+                    first_letter_typos,
+                    positions,
+                )?;
+                py.detach(|| {
+                    completype_rs::block_on(async {
+                        match open {
+                            Open::Create => {
+                                self.0.create_text_collection(name, settings, setting).await
+                            }
+                            Open::GetOrCreate => {
+                                self.0
+                                    .get_or_create_text_collection(name, settings, setting)
+                                    .await
+                            }
+                        }
+                    })
+                    .map(Either::Text)
+                })
+            }
+            other => {
+                return Err(invalid(format!(
+                    "kind must be \"completion\" or \"full_text\", not {other:?}"
+                )))
+            }
+        };
+        opened.map_err(to_py_err)?.into_py(py)
+    }
+}
+
+/// `Collection.stats` and `TextCollection.stats` as a dict.
+fn stats_dict(py: Python<'_>, s: completype_rs::CollectionStats) -> PyResult<Bound<'_, PyDict>> {
+    let out = PyDict::new(py);
+    out.set_item("documents", s.documents)?;
+    out.set_item("segments", s.segments)?;
+    out.set_item("bytes", s.bytes)?;
+    out.set_item("version", s.version)?;
+    out.set_item("committed_at", s.committed_at_ms as f64 / 1000.0)?;
+    out.set_item("synced_version", s.synced_version)?;
+    out.set_item("synced_at", s.synced_at_ms.map(|ms| ms as f64 / 1000.0))?;
+    out.set_item("sync_error", s.sync_error)?;
+    out.set_item("optimize_error", s.optimize_error)?;
+    Ok(out)
 }
 
 /// Named documents to complete: add, delete and query them.
@@ -3243,17 +3437,7 @@ impl Collection {
         let s = py
             .detach(|| completype_rs::block_on(self.0.stats()))
             .map_err(to_py_err)?;
-        let out = PyDict::new(py);
-        out.set_item("documents", s.documents)?;
-        out.set_item("segments", s.segments)?;
-        out.set_item("bytes", s.bytes)?;
-        out.set_item("version", s.version)?;
-        out.set_item("committed_at", s.committed_at_ms as f64 / 1000.0)?;
-        out.set_item("synced_version", s.synced_version)?;
-        out.set_item("synced_at", s.synced_at_ms.map(|ms| ms as f64 / 1000.0))?;
-        out.set_item("sync_error", s.sync_error)?;
-        out.set_item("optimize_error", s.optimize_error)?;
-        Ok(out)
+        stats_dict(py, s)
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {

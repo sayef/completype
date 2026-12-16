@@ -85,6 +85,8 @@ URLs, `cache_dir`, `options` and [build options](configuration.md#build-options)
 | `collection(name)`, `client[name]` | Opens an existing collection; raises `NotFoundError` when there is none. |
 | `create_collection(name, **settings)` | Creates a collection with its [settings](configuration.md#collection-settings). |
 | `get_or_create_collection(name, **settings)` | Opens a collection, or creates it; an existing collection keeps its stored settings. |
+| `create_collection(name, kind="full_text", ...)` | Creates a [full-text collection](full-text-search.md#in-a-database), searched by BM25. |
+| `text_collection(name)` | Opens a full-text collection. |
 | `drop_collection(name)` | Deletes a collection. |
 | `sync()` | Loads the latest version now; returns it, or `None` when nothing changed. |
 | `database` | The `Database` under the client. |

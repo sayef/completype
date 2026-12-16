@@ -10,10 +10,27 @@ All notable changes to this project are documented here. The format follows
 
 - `completype-store`, a new crate holding the storage layer: `Store`, `Database`, `Transaction`,
   cleanup and leases, independent of the segment format through its `SegmentData` and `Load` traits.
-  completype uses it unchanged, and completype-fts will commit to the same databases.
+  completype uses it unchanged, and completype-fts commits to the same databases.
+- Full-text collections, beside completion collections in the same database: in Python,
+  `create_collection(name, kind="full_text", language=..., positions=...)` returns a `TextCollection`
+  with `add`, `delete`, `search`, `get`, `reader`, `optimize` and `stats`, and `text_collection(name)`
+  reopens one; `AsyncTextCollection` is its asyncio counterpart. In Rust, the `fts` feature adds
+  `create_text_collection`, `get_or_create_text_collection`, `text_collection` and `TextCollection`, and
+  re-exports completype-fts as `completype::fts`. Writes share commits with completion collections, and
+  one sync keeps both kinds current.
+- `Replica` and `Engine` serve full-text indexes too: `Namespace::text` and `Namespace::text_names`.
+- The building blocks in `completype-fts` (feature `store`): `Index::new`, `Index::batch`,
+  `Batch::stage`, `Index::load`, `Index::compact`, `Index::metadata`, `Index::from_entry`, `Loaded` and
+  `Replica`.
+- Each index records its segment format as `kind` metadata, and an index never takes segments of another
+  format.
 
 ### Changed
 
+- `completype-fts` and `completype.fts` are no longer experimental: from 0.3.0 they follow the same
+  versioning as completype.
+- `completype-fts` writes segment format 6, which adds the ids a segment deletes; format 4 and 5 segments
+  still open, but older releases cannot read format 6.
 - Segment reads and writes on a store moved to the `SegmentStore` and `BlockingSegmentStore` traits:
   import them to call `put_segment`, `get_segment` and `get_immutable_segment`. The Python API is
   unchanged, and so are existing databases.

@@ -15,7 +15,7 @@ categories = ["text-processing", "data-structures", "database-implementations"]
 exclude = ["tests/", "examples/", "benches/"]
 
 [package.metadata.docs.rs]
-features = ["store", "aws-credentials", "gcp", "azure"]
+features = ["store", "fts", "aws-credentials", "gcp", "azure"]
 
 [dependencies]
 completype-vector = { path = "../completype-vector", version = "0.2.7" }
@@ -30,6 +30,7 @@ zstd = "0.14"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 fsst-rs = "0.7"
 completype-store = { path = "../completype-store", version = "0.2.7", optional = true }
+completype-fts = { path = "../completype-fts", version = "0.2.7", optional = true, features = ["store"] }
 futures = { version = "0.3", optional = true, default-features = false, features = ["std"] }
 object_store = { version = "0.14", optional = true }
 serde = { version = "1", optional = true, features = ["derive"] }
@@ -41,6 +42,8 @@ tokio = { version = "1", optional = true, features = ["rt-multi-thread", "net", 
 default = []
 # Segment and object storage on the local file system or behind a URL.
 store = ["dep:completype-store", "dep:object_store", "dep:tokio", "dep:futures", "dep:serde", "dep:serde_json", "dep:uuid"]
+# Full-text collections and indexes beside completion ones, through completype-fts.
+fts = ["store", "dep:completype-fts"]
 aws = ["store", "completype-store/aws"]
 gcp = ["store", "completype-store/gcp"]
 azure = ["store", "completype-store/azure"]

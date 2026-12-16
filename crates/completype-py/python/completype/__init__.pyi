@@ -9,6 +9,7 @@ from ._async import (
     AsyncDatabase as AsyncDatabase,
     AsyncDatabaseNamespace as AsyncDatabaseNamespace,
     AsyncEngine as AsyncEngine,
+    AsyncTextCollection as AsyncTextCollection,
 )
 from ._types import MatchKind as MatchKind
 from .completype import *  # noqa: F403

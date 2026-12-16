@@ -20,6 +20,7 @@ object storage.
     ```sh
     cargo add completype --features store                       # databases on local disk and in memory
     cargo add completype --features aws-credentials,gcp,azure   # plus S3, GCS and Azure
+    cargo add completype --features fts                         # plus full-text collections
     cargo add tokio --features macros,rt-multi-thread         # the database API is async
     ```
 
@@ -28,6 +29,7 @@ object storage.
     | none | The engine: `Segment`, `SegmentWriter`, `Index`, `Engine` |
     | `store` | `Database`, `Transaction`, `Replica`, `Lease`, `ChangeSet`, `Ingestor`, local and in-memory stores, and the [collections](guides/collections.md) layer: `connect`, `Client`, `Collection` |
     | `aws` / `gcp` / `azure` | S3, Google Cloud Storage, Azure Blob Storage |
+    | `fts` | Full-text collections and indexes through [completype-fts](guides/full-text-search.md#in-a-database), re-exported as `completype::fts` |
     | `aws-credentials` | S3 credentials through the AWS SDK chain |
 
 ## An index in memory

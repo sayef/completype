@@ -3,11 +3,8 @@
 `completype.fts` searches whole documents rather than completing a query: exact BM25 over named text
 fields, keyword and numeric filters, stored payloads, stemming, stop words, typo tolerance and phrases. It
 wraps the [`completype-fts`](https://crates.io/crates/completype-fts) crate, which Rust uses directly, and
-keeps an index in a local directory.
-
-!!! note "Experimental"
-    `completype.fts` and `completype-fts` may change in any release before 1.0. The segment format is
-    versioned, and older segments keep opening.
+keeps an index in a local directory or, [beside completion indexes](#in-a-database), in a completype
+database on local disk, S3, GCS or Azure. The segment format is versioned, and older segments keep opening.
 
 ## A first index
 
@@ -132,10 +129,44 @@ to an index of short texts and double one of long texts.
 `reader = index.reader()` and call `reader.search(...)`; `reader.get(id)` returns a stored payload and
 `len(reader)` counts the documents. Searches and commits release the GIL, so threads search in parallel.
 
+## In a database
+
+A full-text collection keeps an index in a completype database, on local disk or in a bucket, beside
+completion collections. It is a [collection](collections.md) like any other: the same client, namespaces,
+writes, syncing and optimizing. `kind="full_text"` creates one, with the analysis settings of `Index.open`,
+which stay fixed from then on.
+
+```python
+import completype
+from completype import fts
+
+client = completype.Client("s3://my-bucket/catalog")
+entities = client.get_or_create_collection("entities")
+statements = client.get_or_create_collection("statements", kind="full_text", language="english", positions=True)
+
+entities.add([{"id": "ada", "text": "Ada Lovelace", "popularity": 0.9}])
+statements.add([
+    {"id": "s1", "text": {"body": "Ada Lovelace wrote the first program"}, "keywords": {"source": "wiki"}},
+    {"id": "s2", "text": {"body": "Ada Lovelace was born in London"}, "stored": {"year": 1815}},
+])
+hits = statements.search("first program", filter=fts.Filter.keyword("source", "wiki"))
+```
+
+- **Writes.** `add` takes dicts with `id` and the `text`, `keywords`, `numbers` and `stored` of
+  `Writer.add`; `delete` takes ids. Writes to one namespace share commits with each other and with
+  completion collections, and any number of processes write at once.
+- **Reads.** `search`, `get` and `reader()` use the version the client last synced, which it keeps current
+  in the background, as for completion collections.
+- **Reopening.** `client.text_collection(name)` opens an existing one with the settings it was created
+  with; `client.collection(name)` opens only completion collections.
+- **Optimizing.** As for any collection, `optimize="auto"` merges segments after writes, and
+  `optimize()` merges now.
+
 ## Rust
 
 ```sh
-cargo add completype-fts
+cargo add completype-fts                     # indexes in a directory
+cargo add completype --features fts          # full-text collections in a database
 ```
 
 ```rust
@@ -166,6 +197,23 @@ let payloads = reader.documents(&hits);
 
 `Index::with_stop_words`, `with_positions` and `with_reordering` set the other options; the
 [API reference](https://docs.rs/completype-fts) lists them.
+
+In a database, a full-text collection takes an `Index::new()` holding its settings:
+
+```rust
+use completype::fts::{Analyzer, Document, Index, Language, Query};
+use completype::{connect, ConnectOptions, Optimize};
+
+let client = connect("s3://my-bucket/catalog", ConnectOptions::default()).await?;
+let settings = Index::new().with_analyzer(Analyzer::default().stem(Language::English));
+let statements = client
+    .get_or_create_text_collection("statements", settings, Optimize::default())
+    .await?;
+statements
+    .add([("s1", Document::new().text("body", "Ada Lovelace wrote the first program"))])
+    .await?;
+let hits = statements.query(&Query::new("first program").limit(10));
+```
 
 ## Performance
 

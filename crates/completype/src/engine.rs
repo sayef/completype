@@ -18,6 +18,15 @@ struct Snapshot {
     name: String,
     version: u64,
     indexes: FxHashMap<String, Arc<Index>>,
+    #[cfg(feature = "fts")]
+    texts: FxHashMap<String, Arc<completype_fts::Reader>>,
+}
+
+/// An index published into a namespace.
+pub(crate) enum Published {
+    Completion(Arc<Index>),
+    #[cfg(feature = "fts")]
+    Text(Arc<completype_fts::Reader>),
 }
 
 /// Named namespaces of named indexes, each published atomically and searched lock-free.
@@ -113,26 +122,45 @@ impl Engine {
         namespace: &str,
         updates: impl IntoIterator<Item = (String, Option<Arc<Index>>)>,
     ) {
-        self.update(namespace, None, updates.into_iter().collect());
+        let updates = updates
+            .into_iter()
+            .map(|(name, index)| (name, index.map(Published::Completion)))
+            .collect();
+        self.update(namespace, None, updates);
     }
 
     pub(crate) fn update(
         &self,
         namespace: &str,
         version: Option<u64>,
-        updates: Vec<(String, Option<Arc<Index>>)>,
+        updates: Vec<(String, Option<Published>)>,
     ) {
         self.namespaces.rcu(|current| {
             let mut next = FxHashMap::clone(current);
             let previous = current.get(namespace);
             let mut indexes = previous.map(|s| s.indexes.clone()).unwrap_or_default();
+            #[cfg(feature = "fts")]
+            let mut texts = previous.map(|s| s.texts.clone()).unwrap_or_default();
             for (name, index) in &updates {
+                indexes.remove(name);
+                #[cfg(feature = "fts")]
+                texts.remove(name);
                 match index {
-                    Some(index) => indexes.insert(name.clone(), index.clone()),
-                    None => indexes.remove(name),
-                };
+                    Some(Published::Completion(index)) => {
+                        indexes.insert(name.clone(), index.clone());
+                    }
+                    #[cfg(feature = "fts")]
+                    Some(Published::Text(reader)) => {
+                        texts.insert(name.clone(), reader.clone());
+                    }
+                    None => {}
+                }
             }
-            if indexes.is_empty() {
+            #[cfg(feature = "fts")]
+            let empty = indexes.is_empty() && texts.is_empty();
+            #[cfg(not(feature = "fts"))]
+            let empty = indexes.is_empty();
+            if empty {
                 next.remove(namespace);
             } else {
                 let version = version.unwrap_or_else(|| previous.map_or(0, |s| s.version) + 1);
@@ -140,6 +168,8 @@ impl Engine {
                     name: namespace.to_owned(),
                     version,
                     indexes,
+                    #[cfg(feature = "fts")]
+                    texts,
                 };
                 next.insert(namespace.to_owned(), Arc::new(snapshot));
             }
@@ -245,6 +275,20 @@ impl Namespace {
 
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.snapshot.indexes.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    /// The full-text index `name`, as last synced.
+    #[cfg(feature = "fts")]
+    pub fn text(&self, name: &str) -> Option<Arc<completype_fts::Reader>> {
+        self.snapshot.texts.get(name).cloned()
+    }
+
+    /// Names of the full-text indexes, sorted.
+    #[cfg(feature = "fts")]
+    pub fn text_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.snapshot.texts.keys().cloned().collect();
         names.sort();
         names
     }

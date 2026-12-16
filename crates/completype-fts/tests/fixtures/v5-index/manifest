@@ -1,0 +1,4 @@
+completype-fts 3
+analyzer accents=fold stem=none
+positions
+1 1

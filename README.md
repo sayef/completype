@@ -8,7 +8,7 @@
 <p align="center">
   <b>Search as a library. The database is a bucket.</b><br>
   Autocompletion with every kind of match, vector and hybrid search,<br>
-  and experimental full-text search, inside your own process. No servers to run.
+  and full-text search, inside your own process. No servers to run.
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 </p>
 
 completype is a search engine that your application embeds, in Rust or through first-class Python
-bindings: autocompletion, vector and hybrid search, and experimental
+bindings: autocompletion, vector and hybrid search, and
 [full-text search](#full-text-search). In the spirit of [LanceDB](https://github.com/lancedb/lancedb), it is a library and not a service:
 an object-store bucket or a local directory is the database, every process that serves completions reads
 the index straight from storage, and writers coordinate through the storage itself. There is no cluster to
@@ -64,7 +64,8 @@ pip install completype                                      # Python 3.11+, ever
 cargo add completype --features store                       # Rust: databases on local disk and in memory
 cargo add completype --features aws-credentials,gcp,azure   # plus S3, GCS and Azure
 cargo install completype-cli                                # the completype command
-cargo add completype-fts                                    # Rust: full-text search (experimental)
+cargo add completype --features fts                         # Rust: plus full-text collections
+cargo add completype-fts                                    # Rust: full-text search in a directory
 ```
 
 The Python wheel is abi3 for CPython 3.11+ and releases the GIL while it searches and builds. The Rust
@@ -225,8 +226,8 @@ command-line tool, and `tracing` events that also reach Python's `logging`.
 
 For the results page behind the box, `completype-fts` (`completype.fts` in Python) searches whole
 documents: exact BM25 top-k over weighted text fields, keyword and numeric filters, stored payloads, typo
-tolerance, Snowball stemming and stop words, and quoted phrases. It is experimental, and its indexes live in
-a local directory rather than a bucket.
+tolerance, Snowball stemming and stop words, and quoted phrases. Its indexes live in a local directory, or in
+the same database as completion indexes, on local disk, S3, GCS or Azure.
 
 On seven BEIR corpora its results equal tantivy's and Lucene's BM25, and typos cost far less: with
 synthetic typos, Quora keeps nDCG@10 0.740 against tantivy's 0.644. Once merged, it leads tantivy at p50, p95
@@ -234,6 +235,19 @@ and p99 on every corpus, for example 0.42 ms against 1.19 ms at the median on Qu
 still slower than tantivy's. See the
 [full-text search guide](https://completype.pages.dev/guides/full-text-search/) and
 [Benchmarks](https://completype.pages.dev/benchmarks/#full-text-search).
+
+A full-text collection lives in the same database as completion collections, with the same client:
+
+```python
+import completype
+
+client = completype.Client("s3://my-bucket/catalog")
+songs = client.get_or_create_collection("songs-text", kind="full_text", language="english")
+songs.add([{"id": "dancing", "text": {"title": "Dancing Queen", "artist": "ABBA"}, "keywords": {"genre": "pop"}}])
+songs.search("queen dances", fields={"title": 3.0, "artist": 1.0})
+```
+
+Or in a local directory, without a database:
 
 ```python
 from completype import fts
@@ -261,7 +275,7 @@ index.search("queen dances", fields={"title": 3.0, "artist": 1.0})
 
 ## What it is not
 
-completype does autocompletion, plus experimental full-text search. It deliberately does not include:
+completype does autocompletion, vector and hybrid search, and full-text search. It deliberately does not include:
 
 - a server or HTTP API; expose it through your own if you need one (see the
   [FastAPI example](https://github.com/sayef/completype/tree/main/examples/fastapi));

@@ -21,5 +21,25 @@ rustc-hash = "2"
 rayon = "1.10"
 unicode-normalization = "0.1"
 zstd = "0.14"
+completype-store = { path = "../completype-store", version = "0.2.7", optional = true }
+futures = { version = "0.3", optional = true, default-features = false, features = ["std"] }
+tokio = { version = "1", optional = true, features = ["sync"] }
+
+[features]
+default = []
+# Indexes in a completype-store database on local disk, S3, GCS or Azure.
+store = ["dep:completype-store", "dep:futures", "dep:tokio"]
+aws = ["store", "completype-store/aws"]
+gcp = ["store", "completype-store/gcp"]
+azure = ["store", "completype-store/azure"]
+aws-credentials = ["aws", "completype-store/aws-credentials"]
+
+[package.metadata.docs.rs]
+features = ["store"]
 
 [dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "database"
+required-features = ["store"]

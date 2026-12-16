@@ -1,9 +1,9 @@
-//! Experimental bindings for `completype-fts`, the `completype.fts` module.
+//! Bindings for `completype-fts`, the `completype.fts` module.
 
 use std::io;
 use std::ops::Bound as Limit;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use completype_fts as fts;
 use pyo3::exceptions::PyValueError;
@@ -160,11 +160,64 @@ fn document(
     Ok(doc)
 }
 
-/// A full-text index in a directory. Experimental: the API may change in any release.
+/// A full-text index in a directory.
 #[pyclass(frozen, module = "completype.fts")]
 struct Index {
     index: fts::Index,
     path: PathBuf,
+}
+
+/// Applies the analysis and search settings shared by `Index.open` and full-text collections.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn configure(
+    mut index: fts::Index,
+    language: Option<&str>,
+    keep_accents: Option<bool>,
+    stop_words: Option<&Bound<'_, PyAny>>,
+    reordering: &str,
+    first_letter_typos: bool,
+    positions: Option<bool>,
+) -> PyResult<fts::Index> {
+    let reordering = match reordering {
+        "never" => fts::Reordering::Never,
+        "on_merge" => fts::Reordering::OnMerge,
+        "always" => fts::Reordering::Always,
+        other => {
+            return Err(invalid(format!(
+                "reordering must be \"never\", \"on_merge\" or \"always\", not {other:?}"
+            )))
+        }
+    };
+    let analyzer = if language.is_some() || keep_accents.is_some() {
+        let mut analyzer = fts::Analyzer::default();
+        if keep_accents == Some(true) {
+            analyzer = analyzer.keep_accents();
+        }
+        if let Some(name) = language {
+            analyzer = analyzer.stem(self::language(name)?);
+        }
+        Some(analyzer)
+    } else {
+        None
+    };
+    let stop_words = match stop_words {
+        Some(s) if s.is_instance_of::<PyString>() => Some(snowball(&s.extract::<String>()?)?),
+        Some(s) if !s.is_none() => Some(fts::StopWords::new(strings(s, "stop_words")?)),
+        _ => None,
+    };
+    index = index
+        .with_reordering(reordering)
+        .with_first_letter_typos(first_letter_typos);
+    if let Some(analyzer) = analyzer {
+        index = index.with_analyzer(analyzer);
+    }
+    if let Some(stop_words) = stop_words {
+        index = index.with_stop_words(stop_words);
+    }
+    if let Some(on) = positions {
+        index = index.with_positions(on);
+    }
+    Ok(index)
 }
 
 #[pymethods]
@@ -183,47 +236,16 @@ impl Index {
         first_letter_typos: bool,
         positions: Option<bool>,
     ) -> PyResult<Self> {
-        let reordering = match reordering {
-            "never" => fts::Reordering::Never,
-            "on_merge" => fts::Reordering::OnMerge,
-            "always" => fts::Reordering::Always,
-            other => {
-                return Err(invalid(format!(
-                    "reordering must be \"never\", \"on_merge\" or \"always\", not {other:?}"
-                )))
-            }
-        };
-        let analyzer = if language.is_some() || keep_accents.is_some() {
-            let mut analyzer = fts::Analyzer::default();
-            if keep_accents == Some(true) {
-                analyzer = analyzer.keep_accents();
-            }
-            if let Some(name) = language {
-                analyzer = analyzer.stem(self::language(name)?);
-            }
-            Some(analyzer)
-        } else {
-            None
-        };
-        let stop_words = match stop_words {
-            Some(s) if s.is_instance_of::<PyString>() => Some(snowball(&s.extract::<String>()?)?),
-            Some(s) if !s.is_none() => Some(fts::StopWords::new(strings(s, "stop_words")?)),
-            _ => None,
-        };
-        let mut index = py
-            .detach(|| fts::Index::open(&path))
-            .map_err(to_py_err)?
-            .with_reordering(reordering)
-            .with_first_letter_typos(first_letter_typos);
-        if let Some(analyzer) = analyzer {
-            index = index.with_analyzer(analyzer);
-        }
-        if let Some(stop_words) = stop_words {
-            index = index.with_stop_words(stop_words);
-        }
-        if let Some(on) = positions {
-            index = index.with_positions(on);
-        }
+        let index = py.detach(|| fts::Index::open(&path)).map_err(to_py_err)?;
+        let index = configure(
+            index,
+            language,
+            keep_accents,
+            stop_words,
+            reordering,
+            first_letter_typos,
+            positions,
+        )?;
         Ok(Self { index, path })
     }
 
@@ -246,9 +268,9 @@ impl Index {
 
     /// A snapshot of the committed documents.
     fn reader(&self, py: Python<'_>) -> PyResult<Reader> {
-        Ok(Reader(
+        Ok(Reader(Arc::new(
             py.detach(|| self.index.reader()).map_err(to_py_err)?,
-        ))
+        )))
     }
 
     /// `Reader.search` on a snapshot of the latest commit.
@@ -370,7 +392,7 @@ impl Writer {
 
 /// A consistent view of the index at one commit.
 #[pyclass(frozen, module = "completype.fts")]
-struct Reader(fts::Reader);
+pub(crate) struct Reader(pub(crate) Arc<fts::Reader>);
 
 #[pymethods]
 impl Reader {
@@ -635,8 +657,118 @@ fn stop_words(language: &str) -> PyResult<Vec<String>> {
     Ok(snowball(language)?.words().to_vec())
 }
 
+/// Named documents to search by full text, from `Client.create_collection(kind="full_text")`.
+#[pyclass(frozen, module = "completype")]
+pub(crate) struct TextCollection(pub(crate) completype_rs::TextCollection);
+
+/// A dict's value under `key`, if present and not `None`.
+fn field<'py>(item: &Bound<'py, PyAny>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
+    match item.get_item(key) {
+        Ok(value) if !value.is_none() => Ok(Some(value)),
+        Ok(_) => Ok(None),
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyKeyError>(item.py()) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[pymethods]
+impl TextCollection {
+    #[getter]
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    #[getter]
+    fn namespace(&self) -> &str {
+        self.0.namespace()
+    }
+
+    /// Adds documents, replacing any with the same id: dicts with `id`, and any of `text`,
+    /// `keywords`, `numbers` and `stored` as `fts.Writer.add` takes them. Durable when it returns,
+    /// and visible to this client; returns the new version.
+    fn add(&self, py: Python<'_>, documents: &Bound<'_, PyAny>) -> PyResult<u64> {
+        let mut docs = Vec::new();
+        for item in each(documents)? {
+            let id = field(&item, "id")?.ok_or_else(|| invalid("each document needs an id"))?;
+            let id = string(&id, "id", "id")?;
+            let doc = document(
+                py,
+                field(&item, "text")?.as_ref(),
+                field(&item, "keywords")?.as_ref(),
+                field(&item, "numbers")?.as_ref(),
+                field(&item, "stored")?.as_ref(),
+            )?;
+            docs.push((id, doc));
+        }
+        py.detach(|| completype_rs::block_on(self.0.add(docs)))
+            .map_err(crate::to_py_err)
+    }
+
+    /// Deletes documents by id; ids that are not present are ignored.
+    fn delete(&self, py: Python<'_>, ids: Vec<String>) -> PyResult<u64> {
+        py.detach(|| completype_rs::block_on(self.0.delete(ids)))
+            .map_err(crate::to_py_err)
+    }
+
+    /// `fts.Reader.search` on the version this client last synced.
+    #[pyo3(signature = (query, limit = 10, *, fields = None, filter = None, typos = true, stored = true))]
+    #[allow(clippy::too_many_arguments)]
+    fn search(
+        &self,
+        py: Python<'_>,
+        query: &str,
+        limit: usize,
+        fields: Option<&Bound<'_, PyAny>>,
+        filter: Option<&Bound<'_, Filter>>,
+        typos: bool,
+        stored: bool,
+    ) -> PyResult<Vec<Hit>> {
+        self.reader()
+            .search(py, query, limit, fields, filter, typos, stored)
+    }
+
+    /// The stored payload of document `id`, or `None` if it has none or does not exist.
+    fn get<'py>(&self, py: Python<'py>, id: &str) -> Option<Bound<'py, PyBytes>> {
+        self.reader().get(py, id)
+    }
+
+    /// A snapshot of the version this client last synced.
+    fn reader(&self) -> Reader {
+        Reader(self.0.reader())
+    }
+
+    /// Compacts now, whatever the setting; returns the new version if anything was merged.
+    fn optimize(&self, py: Python<'_>) -> PyResult<Option<u64>> {
+        py.detach(|| completype_rs::block_on(self.0.optimize()))
+            .map_err(crate::to_py_err)
+    }
+
+    /// Size and freshness, as `Collection.stats`.
+    fn stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let stats = py
+            .detach(|| completype_rs::block_on(self.0.stats()))
+            .map_err(crate::to_py_err)?;
+        crate::stats_dict(py, stats)
+    }
+
+    /// The stemming language, or `None` when words are not stemmed.
+    #[getter]
+    fn language(&self) -> Option<&'static str> {
+        self.0.settings().analyzer().language().map(|l| l.name())
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(format!(
+            "TextCollection(name={}, namespace={})",
+            py_repr(py, self.0.name())?,
+            py_repr(py, self.0.namespace())?
+        ))
+    }
+}
+
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = parent.py();
+    parent.add_class::<TextCollection>()?;
     let m = PyModule::new(py, "fts")?;
     m.add_class::<Index>()?;
     m.add_class::<Writer>()?;

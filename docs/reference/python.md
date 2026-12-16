@@ -226,7 +226,7 @@ The [collections](../guides/collections.md) layer.
 
 ## Full-text search
 
-The experimental [full-text search](../guides/full-text-search.md) module, imported as `from completype import fts`.
+The [full-text search](../guides/full-text-search.md) module, imported as `from completype import fts`.
 
 ::: completype.fts.Index
     options:

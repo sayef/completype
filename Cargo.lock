@@ -736,6 +736,7 @@ version = "0.2.7"
 dependencies = [
  "arc-swap",
  "async-trait",
+ "completype-fts",
  "completype-store",
  "completype-vector",
  "criterion",
@@ -774,11 +775,14 @@ dependencies = [
 name = "completype-fts"
 version = "0.2.7"
 dependencies = [
+ "completype-store",
  "frostem",
  "fst",
+ "futures",
  "memmap2",
  "rayon",
  "rustc-hash",
+ "tokio",
  "unicode-normalization",
  "zstd",
 ]

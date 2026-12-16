@@ -224,3 +224,71 @@ def test_searches_run_in_parallel_threads(shop):
     for t in threads:
         t.join()
     assert results == [["sku-1"]] * 8
+
+
+
+@pytest.fixture(params=["local", "memory"])
+def url(request, tmp_path):
+    return str(tmp_path / "db") if request.param == "local" else f"memory:///fts-{id(tmp_path)}"
+
+
+def test_full_text_collections_live_beside_completion_collections(url):
+    client = completype.Client(url, sync_every=None)
+    entities = client.create_collection("entities", optimize="off")
+    statements = client.create_collection("statements", kind="full_text", language="english", optimize="off")
+    assert isinstance(statements, completype.TextCollection) and statements.language == "english"
+    assert client.collections() == ["entities", "statements"]
+    assert statements.search("anything") == []
+
+    entities.add([{"id": 1, "text": "Ada Lovelace", "popularity": 0.9}])
+    statements.add(
+        [
+            {"id": "s1", "text": {"body": "Ada Lovelace was running the engine"}, "keywords": {"source": "wiki"}},
+            {"id": "s2", "text": "Charles Babbage designed it", "stored": {"year": 1837}},
+        ]
+    )
+    assert ids(statements.search("runs", filter=Filter.keyword("source", "wiki"))) == ["s1"]
+    assert statements.search("babbage")[0].json() == {"year": 1837}
+    assert entities.complete("ada")[0].id == 1
+
+    statements.delete(["s2"])
+    statements.add([{"id": "s1", "text": "Ada Lovelace wrote the first program"}])
+    assert statements.search("babbage") == [] and ids(statements.search("program")) == ["s1"]
+    assert statements.stats()["segments"] == 3
+    statements.optimize()
+    assert statements.stats()["segments"] == 1 and len(statements.reader()) == 1
+
+    # Another client reopens it with its settings (memory stores are per client), and each kind
+    # opens only as itself.
+    other = client if url.startswith("memory:") else completype.Client(url, sync_every=None)
+    again = other.text_collection("statements")
+    assert again.language == "english" and ids(again.search("programs")) == ["s1"]
+    assert client.get_or_create_collection("statements", kind="full_text").name == "statements"
+    with pytest.raises(completype.InvalidInputError):
+        client.collection("statements")
+    with pytest.raises(completype.InvalidInputError):
+        client.text_collection("entities")
+    with pytest.raises(completype.InvalidInputError):
+        client.create_collection("statements", optimize="off")
+    with pytest.raises(completype.InvalidInputError):
+        client.create_collection("other", language="english")
+    with pytest.raises(completype.InvalidInputError):
+        client.create_collection("other", kind="vector")
+    client.drop_collection("statements")
+    assert client.collections() == ["entities"]
+
+
+def test_full_text_collections_in_namespaces_and_async(tmp_path):
+    import asyncio
+
+    async def main():
+        client = completype.AsyncClient(str(tmp_path / "db"), sync_every=None)
+        ns = client.namespace("tenant")
+        statements = await ns.create_collection("statements", kind="full_text", positions=True)
+        assert isinstance(statements, completype.AsyncTextCollection)
+        await statements.add([{"id": "s1", "text": "the quick brown fox"}, {"id": "s2", "text": "brown quick fox"}])
+        assert ids(statements.search('"quick brown"')) == ["s1"]
+        again = await ns.text_collection("statements")
+        assert (await again.stats())["documents"] == 2
+
+    asyncio.run(main())

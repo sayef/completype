@@ -1,4 +1,4 @@
-"""Experimental full-text search: BM25, filters, stemming and typo tolerance. The API may change in any release."""
+"""Full-text search: BM25, filters, stemming and typo tolerance."""
 
 from .completype import fts as _fts
 
