@@ -55,8 +55,7 @@ jobs:
           # manylinux2014's aarch64 cross gcc rejects flags mimalloc passes.
           - { os: ubuntu-latest, target: aarch64, manylinux: "2_28" }
           - { os: ubuntu-latest, target: x86_64, manylinux: musllinux_1_2 }
-          - { os: macos-latest, target: aarch64 }
-          - { os: macos-latest, target: x86_64 }
+          # macOS wheels are built locally and attached to the GitHub release; the pypi job collects them.
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -98,11 +97,24 @@ jobs:
     environment: pypi
     permissions:
       id-token: write
+      contents: read
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+      - name: macOS wheels from the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          for i in $(seq 1 90); do
+            n=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '[.assets[].name | select(test("macosx.*\\.whl$"))] | length' || echo 0)
+            [ "$n" -ge 2 ] && break
+            echo "waiting for macOS wheels on $TAG ($n/2)"; sleep 20
+          done
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*macosx*.whl' -D dist
+          ls dist
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           skip-existing: true
