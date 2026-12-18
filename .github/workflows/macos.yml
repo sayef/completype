@@ -1,0 +1,51 @@
+name: macOS
+
+# Kept apart from CI: hosted macOS runners often never pick a job up, which would mark CI failed.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release -p completype-vector
+      - run: cargo test --release -p completype-store
+      - run: cargo test --release -p completype-fts --features store
+      - run: cargo test --release -p completype
+      - run: cargo test --release -p completype --features store
+      - run: cargo test --release -p completype --features fts
+      - run: cargo test --release -p completype --doc --features store
+
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: pip install maturin pytest numpy pandas pyarrow
+      - run: maturin build --release --locked -o dist
+      - run: pip install --no-index --find-links dist completype
+      - run: pytest crates/completype-py/tests
+      - run: python crates/completype-py/examples/quickstart.py && python crates/completype-py/examples/live_updates.py && python crates/completype-py/examples/layers.py
