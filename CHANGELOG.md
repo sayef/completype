@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/sayef/completype/compare/v0.3.0...v0.3.1) - 2026-12-18
+
 ## [0.3.0](https://github.com/sayef/completype/compare/v0.2.7...v0.3.0) - 2026-12-16
 
 ### Added
