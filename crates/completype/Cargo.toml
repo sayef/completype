@@ -1,6 +1,6 @@
 [package]
 name = "completype"
-description = "Serverless autocompletion engine for Rust and Python: exact, prefix, infix, abbreviation, spelling-tolerant, word-decomposing and semantic completions from object storage"
+description = "Search as a library for Rust and Python: typo-tolerant autocompletion, vector and hybrid search, and full-text search, served from object storage"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
