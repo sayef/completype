@@ -12,6 +12,12 @@
 </p>
 
 <p align="center">
+  40 million MusicBrainz recordings completed in 1.5 to 3.0 ms at the median · 14 times tantivy's throughput ·
+  the best ranking against tantivy, Typesense and Meilisearch in 19 of 20
+  <a href="#performance">benchmark</a> comparisons
+</p>
+
+<p align="center">
   <a href="https://completype.pages.dev/">Docs</a> ·
   <a href="https://completype.pages.dev/getting-started/">Getting started</a> ·
   <a href="https://completype.pages.dev/reference/python/">Python API</a> ·
@@ -35,7 +41,8 @@
 
 completype is a search engine that your application embeds, in Rust or through first-class Python
 bindings: autocompletion, vector and hybrid search, and
-[full-text search](#full-text-search). In the spirit of [LanceDB](https://github.com/lancedb/lancedb), it is a library and not a service:
+[full-text search](#full-text-search). It covers much of what teams run Meilisearch or Typesense for, but in the
+spirit of [LanceDB](https://github.com/lancedb/lancedb) it is a library and not a service:
 an object-store bucket or a local directory is the database, every process that serves completions reads
 the index straight from storage, and writers coordinate through the storage itself. There is no cluster to
 deploy, scale, upgrade or keep alive.
