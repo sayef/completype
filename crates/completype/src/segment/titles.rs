@@ -244,7 +244,7 @@ impl Segment {
         if key.is_ascii() {
             key.make_ascii_lowercase();
         } else {
-            let lower = text::lower(&String::from_utf8_lossy(key));
+            let lower = text::normalize(&String::from_utf8_lossy(key), self.config.fold);
             key.clear();
             key.extend_from_slice(lower.as_bytes());
         }

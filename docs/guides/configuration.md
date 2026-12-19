@@ -29,6 +29,7 @@ Build options decide what a segment stores. All segments of one index must share
 | `vector_bits` | 4 | Bits per embedding dimension: 2, 3 or 4. Fewer are smaller and faster, with lower recall. |
 | `compact_keys` | `False` | Store keys in nested tries: about 25 % smaller keys, with lookups about 1.8 times and prefix scans about 4 times slower. |
 | `build_threads` | 1 | Threads for building. 1 has the lowest peak memory; 0 uses all cores. |
+| `fold` | `"none"` | `"accents"` also folds compatibility forms (NFKD) and removes accents, in texts, aliases and queries alike: "Łódź" matches "lodz", "Straße" matches "strasse", "ﬁ" matches "fi". Highlights still mark the original characters. Changing it means rebuilding the index. |
 
 Passed to: `connect`, `Segment.build`, `SegmentWriter`, `Index.from_documents` (all but `compact_keys`)
 and `Client`.

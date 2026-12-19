@@ -195,6 +195,11 @@ pub struct Index {
 }
 
 impl Index {
+    /// `s` lowercased and folded as this index's segments were built.
+    pub(crate) fn norm(&self, s: &str) -> String {
+        crate::text::normalize(s, self.segment_config.fold)
+    }
+
     pub fn new(segments: Vec<Arc<Segment>>, config: IndexOptions) -> Result<Self, Error> {
         let segment_config = segments
             .first()
@@ -203,7 +208,9 @@ impl Index {
             .iter()
             .any(|s| !s.config().compatible(&segment_config))
         {
-            return Err(Error::input("segments were built with different configs"));
+            return Err(Error::input(
+                "segments were built with different configs (word length, edits or folding); rebuild to change them",
+            ));
         }
         let total: usize = segments.iter().map(|s| s.len()).sum();
         if total >= u32::MAX as usize {

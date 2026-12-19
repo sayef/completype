@@ -932,12 +932,12 @@ fn details(
     lexical_score: Option<f64>,
     semantic_score: Option<f64>,
 ) -> MatchDetails {
-    let wanted = crate::text::lower(crate::text::strip(query));
+    let wanted = index.norm(crate::text::strip(query));
     let alias = |kind: AliasKind, fits: &dyn Fn(&str) -> bool| {
         index.document(c.id).and_then(|doc| {
             doc.aliases
                 .into_iter()
-                .filter(|a| a.kind == kind && fits(&crate::text::lower(&a.text)))
+                .filter(|a| a.kind == kind && fits(&index.norm(&a.text)))
                 .min_by_key(|a| a.text.len())
                 .map(|a| a.text)
         })
@@ -949,7 +949,8 @@ fn details(
     }
     .unwrap_or_else(|| c.text.clone());
     let max_edits = index.segment_config.max_edit_distance as usize;
-    let (words, unmatched) = crate::explain::explain(&matched, query, max_edits);
+    let (words, unmatched) =
+        crate::explain::explain(&matched, query, max_edits, index.segment_config.fold);
     MatchDetails {
         matched,
         words,

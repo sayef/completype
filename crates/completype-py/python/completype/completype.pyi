@@ -141,6 +141,7 @@ class SegmentWriter:
         vector_bits: int = 4,
         compact_keys: bool = False,
         build_threads: int = 1,
+        fold: Literal["none", "accents"] = "none",
     ) -> None: ...
     def add(self, documents: DocumentDict | Document | Documents) -> None: ...
     def finish(self) -> list[Segment]: ...
@@ -158,6 +159,7 @@ class Segment:
         vector_bits: int = 4,
         compact_keys: bool = False,
         build_threads: int = 1,
+        fold: Literal["none", "accents"] = "none",
         path: str | PathLike[str] | None = None,
     ) -> Segment: ...
     @property
@@ -200,6 +202,7 @@ class Index:
         fuzzy_prefix_chars: int = 7,
         vector_bits: int = 4,
         build_threads: int = 1,
+        fold: Literal["none", "accents"] = "none",
     ) -> Index: ...
     def complete(self, query: str, limit: int = 10, *, contexts: Sequence[str] | None = None, context_groups: Sequence[Sequence[str]] | None = None) -> list[Suggestion]: ...
     def complete_aliases(
@@ -474,6 +477,7 @@ class Database:
         vector_bits: int = 4,
         compact_keys: bool = False,
         build_threads: int = 1,
+        fold: Literal["none", "accents"] = "none",
     ) -> None: ...
     def namespace(self, name: str) -> DatabaseNamespace:
         """Namespace `name`: 1 to 128 letters, digits, '.', '_' or '-'. Does no I/O."""
@@ -733,6 +737,7 @@ class Client:
         vector_bits: int = 4,
         compact_keys: bool = False,
         build_threads: int = 1,
+        fold: Literal["none", "accents"] = "none",
     ) -> None: ...
     def namespace(self, name: str) -> ClientNamespace: ...
     def collections(self) -> list[str]: ...

@@ -99,6 +99,7 @@ pub use search::{AliasSuggestion, MatchKind, SearchOptions, Suggestion};
 #[doc(hidden)]
 pub use segment::Layout;
 pub use segment::{BuildOptions, Segment, SegmentBuilder, SegmentWriter};
+pub use text::Fold;
 
 #[derive(Debug)]
 #[non_exhaustive]

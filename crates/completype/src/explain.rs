@@ -1,6 +1,6 @@
 //! Why a completion matched: which query word met which word of the text, and at what cost.
 
-use crate::text;
+use crate::text::{self, Fold};
 
 /// How a completion's text met the query, for callers that check matches strictly.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,20 +45,25 @@ pub struct WordMatch {
 
 /// Words of `text` as written, without surrounding punctuation, with their lowercase forms.
 #[cfg_attr(not(feature = "store"), allow(dead_code))]
-fn words(text: &str) -> Vec<(&str, String)> {
+fn words(text: &str, fold: Fold) -> Vec<(&str, String)> {
     text::words(text)
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
         .filter(|w| !w.is_empty())
-        .map(|w| (w, text::lower(w)))
+        .map(|w| (w, text::normalize(w, fold)))
         .collect()
 }
 
 /// Aligns each word of `query` with a distinct word of `text`: equal words first, then word
 /// starts, then corrections within `max_edits`, then run-together words.
 #[cfg_attr(not(feature = "store"), allow(dead_code))]
-pub(crate) fn explain(text: &str, query: &str, max_edits: usize) -> (Vec<WordMatch>, Vec<String>) {
-    let candidates = words(text);
-    let lower = text::lower(query);
+pub(crate) fn explain(
+    text: &str,
+    query: &str,
+    max_edits: usize,
+    fold: Fold,
+) -> (Vec<WordMatch>, Vec<String>) {
+    let candidates = words(text, fold);
+    let lower = text::normalize(query, fold);
     let query: Vec<&str> = text::words(&lower).collect();
     let mut used = vec![false; candidates.len()];
     let mut out: Vec<Option<WordMatch>> = vec![None; query.len()];
@@ -171,7 +176,7 @@ mod tests {
     type Met = (Option<String>, u8, bool);
 
     fn met(text: &str, query: &str) -> (Vec<Met>, Vec<String>) {
-        let (words, unmatched) = explain(text, query, 2);
+        let (words, unmatched) = explain(text, query, 2, Fold::None);
         let words = words
             .into_iter()
             .map(|w| (w.word, w.edits, w.prefix))

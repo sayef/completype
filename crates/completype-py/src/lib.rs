@@ -359,14 +359,25 @@ fn build_options(
     vector_bits: u8,
     compact_keys: bool,
     build_threads: usize,
-) -> completype_rs::BuildOptions {
-    completype_rs::BuildOptions::default()
+    fold: &str,
+) -> PyResult<completype_rs::BuildOptions> {
+    let fold = match fold {
+        "none" => completype_rs::Fold::None,
+        "accents" => completype_rs::Fold::Accents,
+        other => {
+            return Err(invalid(format!(
+                "fold must be \"none\" or \"accents\", not {other:?}"
+            )))
+        }
+    };
+    Ok(completype_rs::BuildOptions::default()
         .min_word_chars(min_word_chars)
         .max_edit_distance(max_edit_distance)
         .fuzzy_prefix_chars(fuzzy_prefix_chars)
         .vector_bits(vector_bits)
         .compact_keys(compact_keys)
         .build_threads(build_threads)
+        .fold(fold))
 }
 
 fn index_options(
@@ -620,7 +631,7 @@ impl SegmentWriter {
     #[new]
     #[pyo3(signature = (
         directory, *, memory_budget = completype_rs::SegmentWriter::DEFAULT_MEMORY_BUDGET,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none",
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -632,6 +643,7 @@ impl SegmentWriter {
         vector_bits: u8,
         compact_keys: bool,
         build_threads: usize,
+        fold: &str,
     ) -> PyResult<Self> {
         let options = build_options(
             min_word_chars,
@@ -640,7 +652,8 @@ impl SegmentWriter {
             vector_bits,
             compact_keys,
             build_threads,
-        );
+            fold,
+        )?;
         let writer = completype_rs::SegmentWriter::new(options, directory)
             .map_err(to_py_err)?
             .memory_budget(memory_budget);
@@ -743,7 +756,7 @@ impl Segment {
     #[staticmethod]
     #[pyo3(signature = (
         documents, deletes = Vec::new(), vectors = None, *,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none",
         path = None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -758,6 +771,7 @@ impl Segment {
         vector_bits: u8,
         compact_keys: bool,
         build_threads: usize,
+        fold: &str,
         path: Option<PathBuf>,
     ) -> PyResult<Self> {
         let options = build_options(
@@ -767,7 +781,8 @@ impl Segment {
             vector_bits,
             compact_keys,
             build_threads,
-        );
+            fold,
+        )?;
         let mut builder = builder(py, documents, vectors.as_ref(), options)?;
         for id in numeric_ids(deletes) {
             builder.delete(id);
@@ -1154,7 +1169,7 @@ impl Index {
     #[staticmethod]
     #[pyo3(signature = (
         documents, vectors = None, *, max_score = None, popularity_weight = 0.4,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, build_threads = 1,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, build_threads = 1, fold = "none",
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_documents(
@@ -1168,6 +1183,7 @@ impl Index {
         fuzzy_prefix_chars: u8,
         vector_bits: u8,
         build_threads: usize,
+        fold: &str,
     ) -> PyResult<Self> {
         let build = build_options(
             min_word_chars,
@@ -1176,7 +1192,8 @@ impl Index {
             vector_bits,
             false,
             build_threads,
-        );
+            fold,
+        )?;
         let builder = builder(py, documents, vectors.as_ref(), build)?;
         let options = index_options(max_score, popularity_weight, 3, 100, 10_000, 1);
         let index = py
@@ -1936,7 +1953,7 @@ impl Database {
     #[new]
     #[pyo3(signature = (
         url, options = None, cache_dir = None, *, tags = None,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none",
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1951,6 +1968,7 @@ impl Database {
         vector_bits: u8,
         compact_keys: bool,
         build_threads: usize,
+        fold: &str,
     ) -> PyResult<Self> {
         let options = options.unwrap_or_default();
         let database = py
@@ -1968,7 +1986,8 @@ impl Database {
             vector_bits,
             compact_keys,
             build_threads,
-        );
+            fold,
+        )?;
         Ok(Self(database.with_build_options(build)))
     }
 
@@ -2916,7 +2935,7 @@ impl Client {
     #[new]
     #[pyo3(signature = (
         url = "memory://", *, sync_every = Some(5.0), cache_dir = None, options = None, tags = None,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none",
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -2932,6 +2951,7 @@ impl Client {
         vector_bits: u8,
         compact_keys: bool,
         build_threads: usize,
+        fold: &str,
     ) -> PyResult<Self> {
         let build = build_options(
             min_word_chars,
@@ -2940,7 +2960,8 @@ impl Client {
             vector_bits,
             compact_keys,
             build_threads,
-        );
+            fold,
+        )?;
         let connect = completype_rs::ConnectOptions::default()
             .sync_every(sync_every.map(|s| Duration::from_secs_f64(s.max(0.001))))
             .cache_dir(cache_dir)

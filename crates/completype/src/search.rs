@@ -221,7 +221,7 @@ impl Index {
 
     /// Document numbers, scores and kinds of the best `limit` completions.
     fn ranked(&self, query: &str, limit: usize) -> Vec<(u32, f64, MatchKind)> {
-        let lower = text::lower(query);
+        let lower = self.norm(query);
         let stripped = text::strip(&lower);
         if let Some(cached) = self.short_query(stripped) {
             return cached
@@ -276,6 +276,7 @@ impl Index {
                 &text,
                 q,
                 self.segment_config.max_edit_distance as usize,
+                self.segment_config.fold,
             ),
             _ => Vec::new(),
         };
@@ -301,7 +302,7 @@ impl Index {
     ) -> Vec<AliasSuggestion> {
         let limit = options.limit;
         let hits = with_filter(self.filter_of(options), || {
-            let lower = text::lower(query);
+            let lower = self.norm(query);
             let stripped = text::strip(&lower);
             if self.is_short(stripped) {
                 let hits = self.raw_aliases(stripped, self.config.short_query_limit);
@@ -398,11 +399,11 @@ impl Index {
         if query.is_empty() {
             return Vec::new();
         }
-        self.top_titles(&text::lower(query), max_results)
+        self.top_titles(&self.norm(query), max_results)
     }
 
     fn infix_search(&self, query: &str, max_results: usize) -> Vec<u32> {
-        let lower = text::lower(query);
+        let lower = self.norm(query);
         let min_chars = self.segment_config.min_word_chars as usize;
         let (words, short): (Vec<&str>, Vec<&str>) =
             text::words(&lower).partition(|w| text::char_len(w) >= min_chars);
@@ -429,7 +430,7 @@ impl Index {
         self.top_by_weight(docs, n)
             .into_iter()
             .filter(|&doc| {
-                let text = text::lower(&self.doc_text(doc));
+                let text = self.norm(&self.doc_text(doc));
                 short
                     .iter()
                     .all(|s| text::words(&text).any(|w| w.starts_with(s)))
@@ -451,7 +452,7 @@ impl Index {
         if !self.has_words || query.is_empty() {
             return Vec::new();
         }
-        let lower = text::lower(query);
+        let lower = self.norm(query);
         let key = (lower, max_results, prefix);
         if let Some(hit) = memo.fuzzy.borrow().get(&key) {
             return hit.clone();
@@ -546,7 +547,7 @@ impl Index {
             doc_text.make_ascii_lowercase();
             doc_text
         } else {
-            text::lower(&doc_text)
+            self.norm(&doc_text)
         };
         words
             .iter()
@@ -720,7 +721,7 @@ impl Index {
         if !self.has_words || phrase.is_empty() {
             return Vec::new();
         }
-        let phrase = text::lower(phrase);
+        let phrase = self.norm(phrase);
         let words: Vec<&str> = text::words(&phrase).collect();
         if words.is_empty() {
             return Vec::new();
@@ -859,7 +860,7 @@ impl Index {
         if query.is_empty() {
             return Vec::new();
         }
-        let lower = text::lower(query);
+        let lower = self.norm(query);
         let mut phrases: Vec<(String, usize)> = self
             .lookup_compound(memo, &lower, 3, stuck)
             .into_iter()
@@ -880,7 +881,7 @@ impl Index {
         if query.is_empty() {
             return Vec::new();
         }
-        let lower = text::lower(query);
+        let lower = self.norm(query);
         let mut shortest: FxHashMap<u32, usize> = FxHashMap::default();
         self.scan(
             Field::Alias,
@@ -934,7 +935,7 @@ impl Index {
         // Recursive lookups of short corrections are expensive and depend only on the index.
         if depth == 2
             && current_filter().is_none()
-            && text::char_len(text::strip(&text::lower(query))) <= self.config.short_query_chars
+            && text::char_len(text::strip(&self.norm(query))) <= self.config.short_query_chars
         {
             let key = (query.to_owned(), max_results);
             let cache = || {
@@ -962,7 +963,7 @@ impl Index {
         max_results: usize,
         depth: u8,
     ) -> Vec<RawHit> {
-        let lower = text::lower(query);
+        let lower = self.norm(query);
         let q = text::strip(&lower);
         let (fetch_prefix, fetch_infix) = match text::char_len(q) {
             0..=3 => (10_000, 10_000),

@@ -2,16 +2,16 @@
 
 use std::ops::Range;
 
-use crate::text;
+use crate::text::{self, Fold};
 
 /// Words of `text` with their byte ranges.
-fn spans(text: &str) -> Vec<(Range<usize>, String)> {
+fn spans(text: &str, fold: Fold) -> Vec<(Range<usize>, String)> {
     let mut out = Vec::new();
     let mut start = None;
     for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
         match (text::is_space(c), start) {
             (true, Some(s)) => {
-                out.push((s..i, text::lower(&text[s..i])));
+                out.push((s..i, text::normalize(&text[s..i], fold)));
                 start = None;
             }
             (false, None) => start = Some(i),
@@ -21,26 +21,26 @@ fn spans(text: &str) -> Vec<(Range<usize>, String)> {
     out
 }
 
-/// Byte length of the first `chars` chars of `word`.
-fn prefix_bytes(word: &str, chars: usize) -> usize {
-    word.char_indices()
-        .nth(chars)
-        .map_or(word.len(), |(i, _)| i)
-}
-
 /// Matched ranges of `text` for `query`: word prefixes, then corrections within `max_edits`, then
 /// run-together words. Ranges are sorted and do not overlap.
-pub(crate) fn highlights(text: &str, query: &str, max_edits: usize) -> Vec<Range<usize>> {
-    let words = spans(text);
+pub(crate) fn highlights(
+    text: &str,
+    query: &str,
+    max_edits: usize,
+    fold: Fold,
+) -> Vec<Range<usize>> {
+    let words = spans(text, fold);
     let mut used = vec![false; words.len()];
     let mut out = Vec::new();
-    for q in text::words(&text::lower(query)) {
+    for q in text::words(&text::normalize(query, fold)) {
         let q_chars = text::char_len(q);
         let prefix = (0..words.len()).find(|&i| !used[i] && words[i].1.starts_with(q));
         if let Some(i) = prefix {
             used[i] = true;
             let range = &words[i].0;
-            out.push(range.start..range.start + prefix_bytes(&text[range.clone()], q_chars));
+            out.push(
+                range.start..range.start + text::prefix_bytes(&text[range.clone()], q_chars, fold),
+            );
             continue;
         }
         // Short words would match almost anything within a few edits.
@@ -96,7 +96,7 @@ mod tests {
     fn marked(text: &str, query: &str) -> String {
         let mut out = String::new();
         let mut last = 0;
-        for r in highlights(text, query, 2) {
+        for r in highlights(text, query, 2, Fold::None) {
             out.push_str(&text[last..r.start]);
             out.push('[');
             out.push_str(&text[r.clone()]);

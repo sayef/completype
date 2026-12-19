@@ -755,6 +755,7 @@ dependencies = [
  "tokio",
  "tracing",
  "turbovec",
+ "unicode-normalization",
  "uuid",
  "xxhash-rust",
  "zstd",

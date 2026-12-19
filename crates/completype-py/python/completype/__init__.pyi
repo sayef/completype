@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from os import PathLike
-from typing import Any
+from typing import Any, Literal
 
 from ._async import (
     AsyncClient as AsyncClient,
@@ -29,4 +29,5 @@ def connect(
     vector_bits: int = 4,
     compact_keys: bool = False,
     build_threads: int = 1,
+    fold: Literal["none", "accents"] = "none",
 ) -> Database: ...
