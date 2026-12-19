@@ -142,6 +142,7 @@ class SegmentWriter:
         compact_keys: bool = False,
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
+        alias_typos: bool = False,
     ) -> None: ...
     def add(self, documents: DocumentDict | Document | Documents) -> None: ...
     def finish(self) -> list[Segment]: ...
@@ -160,6 +161,7 @@ class Segment:
         compact_keys: bool = False,
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
+        alias_typos: bool = False,
         path: str | PathLike[str] | None = None,
     ) -> Segment: ...
     @property
@@ -203,8 +205,12 @@ class Index:
         vector_bits: int = 4,
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
+        alias_typos: bool = False,
     ) -> Index: ...
-    def complete(self, query: str, limit: int = 10, *, contexts: Sequence[str] | None = None, context_groups: Sequence[Sequence[str]] | None = None) -> list[Suggestion]: ...
+    def complete(
+        self, query: str, limit: int = 10, *, contexts: Sequence[str] | None = None,
+        context_groups: Sequence[Sequence[str]] | None = None, alias_weight: float | None = None,
+    ) -> list[Suggestion]: ...
     def complete_aliases(
         self, query: str, limit: int = 10, *, contexts: Sequence[str] | None = None,
         context_groups: Sequence[Sequence[str]] | None = None,
@@ -478,6 +484,7 @@ class Database:
         compact_keys: bool = False,
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
+        alias_typos: bool = False,
     ) -> None: ...
     def namespace(self, name: str) -> DatabaseNamespace:
         """Namespace `name`: 1 to 128 letters, digits, '.', '_' or '-'. Does no I/O."""
@@ -596,6 +603,7 @@ class Collection:
         limit: int = 10,
         *,
         aliases: bool = False,
+        alias_weight: float | None = None,
         layers: Sequence[str] | None = None,
         contexts: Sequence[str] | None = None,
         context_groups: Sequence[Sequence[str]] | None = None,
@@ -738,6 +746,7 @@ class Client:
         compact_keys: bool = False,
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
+        alias_typos: bool = False,
     ) -> None: ...
     def namespace(self, name: str) -> ClientNamespace: ...
     def collections(self) -> list[str]: ...

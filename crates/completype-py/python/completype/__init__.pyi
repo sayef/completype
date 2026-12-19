@@ -30,4 +30,5 @@ def connect(
     compact_keys: bool = False,
     build_threads: int = 1,
     fold: Literal["none", "accents"] = "none",
+    alias_typos: bool = False,
 ) -> Database: ...

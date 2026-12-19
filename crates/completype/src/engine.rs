@@ -5,8 +5,7 @@ use rustc_hash::FxHashMap;
 
 use crate::hybrid::fuse;
 use crate::{
-    AliasSuggestion, Error, HybridOptions, HybridSuggestion, Index, MatchKind, SearchOptions,
-    Suggestion,
+    AliasSuggestion, Error, HybridOptions, HybridSuggestion, Index, SearchOptions, Suggestion,
 };
 
 /// The namespace of indexes published or written without naming one.
@@ -456,7 +455,7 @@ pub fn layered_complete(
         })
         .collect();
     merge(layers, per_layer, options.limit, |s: &Suggestion| {
-        (s.id, s.kind == MatchKind::Fuzzy, s.score)
+        (s.id, s.kind.is_corrected(), s.score)
     })
 }
 

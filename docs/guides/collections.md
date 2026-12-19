@@ -95,13 +95,14 @@ URLs, `cache_dir`, `options` and [build options](configuration.md#build-options)
 
 <!-- skip-test -->
 ```python
-collection.complete(query, limit=10, *, aliases=False, layers=None, contexts=None, context_groups=None, vector=None, ignore_missing_layers=False, explain=False)
+collection.complete(query, limit=10, *, aliases=False, alias_weight=None, layers=None, contexts=None, context_groups=None, vector=None, ignore_missing_layers=False, explain=False)
 ```
 
 | Option | Default | Effect |
 |---|---|---|
 | `limit` | 10 | Maximum number of suggestions. |
 | `aliases` | `False` | Also match synonyms, ranked below every direct match. |
+| `alias_weight` | none | Rank synonym matches beside direct ones instead, their scores times this weight, in (0, 1]. |
 | `layers` | none | Collections searched on top of this one, later ones overriding earlier ones per id. |
 | `ignore_missing_layers` | `False` | Search a layer that does not exist as empty instead of raising `LayerNotFoundError`. |
 | `contexts` | none | Only documents tagged with any of these contexts. |
@@ -123,6 +124,23 @@ print(songs.complete("is this the real life", aliases=True))
 ```text
 []
 [Suggestion(id='bohemian', text='Bohemian Rhapsody – Queen', score=0.6637, kind=MatchKind.SYNONYM, layer='songs')]
+```
+
+With `alias_weight`, synonyms rank beside the direct matches instead, their scores times the weight, and a
+document matching both ways keeps its better match. Built with `alias_typos=True`, the index also corrects
+misspelt synonyms; they rank among the other corrections, as `MatchKind.FUZZY_SYNONYM`:
+
+```python
+print(songs.complete("is this the real", limit=1, alias_weight=0.8))
+
+typos = completype.Client(alias_typos=True).get_or_create_collection("songs")
+typos.add([{"id": "bohemian", "text": "Bohemian Rhapsody – Queen", "synonyms": ["is this the real life"]}])
+print(typos.complete("is this the reel", limit=1, alias_weight=0.8, explain=True)[0].details)
+```
+
+```text
+[Suggestion(id='bohemian', text='Bohemian Rhapsody – Queen', score=0.4767, kind=MatchKind.SYNONYM, layer='songs')]
+MatchDetails(matched='is this the real life', edits=1, unmatched=['life'])
 ```
 
 ### Why it matched

@@ -185,6 +185,7 @@ pub struct Index {
     hidden: Vec<bool>,
     live_count: usize,
     hidden_word_freqs: FxHashMap<String, u32>,
+    hidden_alias_word_freqs: FxHashMap<String, u32>,
     pub(crate) has_words: bool,
     /// Cached short-query results with how often each was served.
     pub(crate) short_cache: Mutex<FxHashMap<String, ShortEntry>>,
@@ -209,7 +210,7 @@ impl Index {
             .any(|s| !s.config().compatible(&segment_config))
         {
             return Err(Error::input(
-                "segments were built with different configs (word length, edits or folding); rebuild to change them",
+                "segments were built with different configs (word length, edits, folding or alias typos); rebuild to change them",
             ));
         }
         let total: usize = segments.iter().map(|s| s.len()).sum();
@@ -253,10 +254,17 @@ impl Index {
             .collect();
 
         let mut hidden_word_freqs: FxHashMap<String, u32> = FxHashMap::default();
+        let mut hidden_alias_word_freqs: FxHashMap<String, u32> = FxHashMap::default();
         for &doc in &hidden_docs {
             let i = offsets.partition_point(|&o| o <= doc) - 1;
-            for word in segments[i].doc_words((doc - offsets[i]) as usize) {
+            let local = (doc - offsets[i]) as usize;
+            for word in segments[i].doc_words(local) {
                 *hidden_word_freqs.entry(word).or_default() += 1;
+            }
+            if segment_config.alias_typos {
+                for word in segments[i].alias_doc_words(local) {
+                    *hidden_alias_word_freqs.entry(word).or_default() += 1;
+                }
             }
         }
 
@@ -269,6 +277,7 @@ impl Index {
             offsets,
             hidden,
             hidden_word_freqs,
+            hidden_alias_word_freqs,
             short_cache: Mutex::default(),
             recursion_cache: Mutex::default(),
             vector_masks,
@@ -949,32 +958,36 @@ impl Index {
     /// Dictionary words sharing a delete variant with the query, with their live frequency.
     ///
     /// A word is found in every segment that holds it, so its per-segment frequencies come with it.
-    pub(crate) fn fuzzy_candidates(&self, variants: &FxHashSet<String>) -> Vec<(&str, u32)> {
+    pub(crate) fn fuzzy_candidates(
+        &self,
+        variants: &FxHashSet<String>,
+        vocab: Vocab,
+    ) -> Vec<(&str, u32)> {
         let config = self.segment_config;
         let (d, pc) = (config.max_edit_distance, config.fuzzy_prefix_chars as usize);
         let mut found: Vec<(&str, u32)> = Vec::new();
         let mut hits: Vec<u32> = Vec::new();
         for seg in &self.segments {
+            let Some((words, groups)) = seg.vocabulary(vocab) else {
+                continue;
+            };
             hits.clear();
-            let word_count = seg.word_count();
+            let word_count = words.len();
             for variant in variants {
                 // A bucket also holds the groups of other variants.
-                for first in seg.variants.get(variant.as_bytes()) {
-                    let words = seg.variants.group_at(first);
-                    if words.start < words.end
-                        && words.end <= word_count
-                        && crate::fuzzy::is_variant(variant, seg.word_text(words.start), d, pc)
+                for first in groups.get(variant.as_bytes()) {
+                    let group = groups.group_at(first);
+                    if group.start < group.end
+                        && group.end <= word_count
+                        && crate::fuzzy::is_variant(variant, words.text(group.start), d, pc)
                     {
-                        hits.extend(words);
+                        hits.extend(group);
                     }
                 }
             }
             hits.sort_unstable();
             hits.dedup();
-            found.extend(
-                hits.iter()
-                    .map(|&o| (seg.word_text(o), seg.word_freq_at(o))),
-            );
+            found.extend(hits.iter().map(|&o| (words.text(o), words.freq(o))));
         }
         if self.segments.len() > 1 {
             let mut merged: FxHashMap<&str, u32> = FxHashMap::default();
@@ -983,14 +996,37 @@ impl Index {
             }
             found.extend(merged);
         }
-        if !self.hidden_word_freqs.is_empty() {
+        let hidden = match vocab {
+            Vocab::Titles => &self.hidden_word_freqs,
+            Vocab::Aliases => &self.hidden_alias_word_freqs,
+        };
+        if !hidden.is_empty() {
             for (word, freq) in found.iter_mut() {
-                *freq =
-                    freq.saturating_sub(self.hidden_word_freqs.get(*word).copied().unwrap_or(0));
+                *freq = freq.saturating_sub(hidden.get(*word).copied().unwrap_or(0));
             }
         }
         found
     }
+
+    /// Whether a synonym holds a word equal to `word`, or with `prefix`, one starting with it.
+    pub(crate) fn has_alias_word(&self, word: &str, prefix: bool) -> bool {
+        self.segments.iter().any(|seg| {
+            seg.alias_words.as_ref().is_some_and(|v| {
+                if prefix {
+                    !v.words.range(word.as_bytes()).is_empty()
+                } else {
+                    v.words.ordinal(&crate::segment::term_key(word)).is_some()
+                }
+            })
+        })
+    }
+}
+
+/// The words typo corrections are drawn from: those of texts, or those of synonyms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Vocab {
+    Titles,
+    Aliases,
 }
 
 /// Chars in UTF-8 bytes.
