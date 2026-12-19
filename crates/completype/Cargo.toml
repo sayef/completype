@@ -29,6 +29,7 @@ rapidfuzz = "0.5"
 zstd = "0.14"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 fsst-rs = "0.7"
+unicode-normalization = "0.1"
 completype-store = { path = "../completype-store", version = "0.3.0", optional = true }
 completype-fts = { path = "../completype-fts", version = "0.3.0", optional = true, features = ["store"] }
 futures = { version = "0.3", optional = true, default-features = false, features = ["std"] }

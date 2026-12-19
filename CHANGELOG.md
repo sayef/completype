@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in accent folding: the build option `fold` (`Fold::Accents` in Rust, `fold="accents"` in Python)
+  folds compatibility forms (NFKD) and removes accents in texts, aliases and queries, so "Łódź" matches
+  "lodz" and "Straße" matches "strasse"; highlights still mark the original characters. Segments built
+  with it use segment format 23, which older releases cannot read; segments without it keep formats 21
+  and 22. Folded and unfolded segments cannot share an index.
+
 ## [0.3.0](https://github.com/sayef/completype/compare/v0.2.7...v0.3.0) - 2026-12-16
 
 ### Added

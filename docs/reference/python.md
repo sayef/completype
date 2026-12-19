@@ -13,8 +13,8 @@ Every name on this page is importable from `completype`.
       heading_level: 3
 
 `connect(url, ...)` is `Database(url, ...)`: it takes `url`, `options`, `cache_dir` and the build options
-`min_word_chars`, `max_edit_distance`, `fuzzy_prefix_chars`, `vector_bits`, `compact_keys` and
-`build_threads`. See [Configuration](../guides/configuration.md#database-options).
+`min_word_chars`, `max_edit_distance`, `fuzzy_prefix_chars`, `vector_bits`, `compact_keys`,
+`build_threads` and `fold`. See [Configuration](../guides/configuration.md#database-options).
 
 ::: completype.Database
     options:

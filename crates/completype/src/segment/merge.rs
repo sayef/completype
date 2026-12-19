@@ -301,7 +301,7 @@ impl Segment {
             write_header(
                 &mut sink,
                 config,
-                if has_fields { FIELDS_VERSION } else { VERSION },
+                has_fields,
                 n,
                 |i| {
                     let (s, l) = doc(i);
@@ -508,7 +508,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::vectors::CarriedCodes;
-    use crate::{Document, Index, IndexOptions, Segment};
+    use crate::{BuildOptions, Document, Fold, Index, IndexOptions, Segment};
 
     fn doc(i: u64, text: String) -> Document {
         let mut d = if i.is_multiple_of(11) {
@@ -567,6 +567,22 @@ mod tests {
         ];
         let index = Index::new(segments, IndexOptions::default()).unwrap();
         let merged = index.compact().unwrap();
+        assert_eq!(merged.to_bytes(), rebuilt(&index).to_bytes());
+        merged.verify().unwrap();
+    }
+
+    #[test]
+    fn merging_folded_segments_matches_rebuilding() {
+        let config = BuildOptions::default().fold(Fold::Accents);
+        let base = (0..600).map(|i| doc(i, format!("Café {i} Straße{} Øre", i % 7)));
+        let update = (500..800).map(|i| doc(i, format!("Crème {i} ŁÓDŹ ﬁle")));
+        let segments = vec![
+            Arc::new(Segment::build_with(config, base, []).unwrap()),
+            Arc::new(Segment::build_with(config, update, [3]).unwrap()),
+        ];
+        let index = Index::new(segments, IndexOptions::default()).unwrap();
+        let merged = index.compact().unwrap();
+        assert_eq!(merged.config().fold, Fold::Accents);
         assert_eq!(merged.to_bytes(), rebuilt(&index).to_bytes());
         merged.verify().unwrap();
     }

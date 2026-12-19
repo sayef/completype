@@ -16,6 +16,7 @@ use crate::staged::Staged;
 mod merge;
 mod titles;
 mod words;
+use crate::text::Fold;
 use crate::trie::Packed;
 use crate::vectors::{CarriedCodes, Row, Vectors};
 use crate::{fuzzy, text, Alias, AliasKind, Document, Error};
@@ -28,6 +29,9 @@ const VERSION: u64 = 21;
 /// A segment with stored fields; without any it is still written as `VERSION`, readable by older
 /// releases.
 const FIELDS_VERSION: u64 = 22;
+/// A segment with a flags byte (stored fields, folding); written only when a flag needs it.
+const FLAGS_VERSION: u64 = 23;
+const HAS_FIELDS: u8 = 1;
 const DOCS_PER_BLOCK: usize = 128;
 const ZSTD_LEVEL: i32 = 3;
 
@@ -56,6 +60,8 @@ pub struct BuildOptions {
     /// Threads for building: 1 (default) builds sections one after another with the lowest
     /// peak memory; 0 uses all cores, faster but holding every section's buffers at once.
     pub build_threads: usize,
+    /// How texts and queries are normalised beyond lowercasing. All segments of an index share it.
+    pub fold: Fold,
     /// Which structure holds each key set. Chosen per access pattern; overridable for benchmarks only.
     #[doc(hidden)]
     pub layout: Layout,
@@ -68,6 +74,7 @@ crate::setters!(BuildOptions {
     vector_bits: u8,
     compact_keys: bool,
     build_threads: usize,
+    fold: Fold,
 });
 
 impl BuildOptions {
@@ -87,6 +94,7 @@ impl Default for BuildOptions {
             vector_bits: 4,
             compact_keys: false,
             build_threads: 1,
+            fold: Fold::None,
             layout: Layout::default(),
         }
     }
@@ -132,10 +140,12 @@ impl BuildOptions {
             self.min_word_chars,
             self.max_edit_distance,
             self.fuzzy_prefix_chars,
+            self.fold,
         ) == (
             other.min_word_chars,
             other.max_edit_distance,
             other.fuzzy_prefix_chars,
+            other.fold,
         )
     }
 }
@@ -1098,7 +1108,7 @@ impl Segment {
         let mut lower = String::new();
         for (local, doc) in docs.iter().enumerate() {
             let local = local as u32;
-            text::lower_into(doc.text, &mut lower);
+            text::normalize_into(doc.text, config.fold, &mut lower);
             text_lens.push(u16::try_from(text::char_len(&lower)).unwrap_or(u16::MAX));
             single_word.push(text::words(&lower).count() == 1);
             for word in indexed_words(&lower, config.min_word_chars) {
@@ -1107,7 +1117,7 @@ impl Segment {
             title_keys.push(lower.as_bytes(), local)?;
             for alias in doc.aliases {
                 alias_keys.push(
-                    text::lower(&alias.text).as_bytes(),
+                    text::normalize(&alias.text, config.fold).as_bytes(),
                     local << 1 | alias.kind as u32,
                 )?;
             }
@@ -1143,7 +1153,7 @@ impl Segment {
         write_header(
             &mut sink,
             config,
-            if has_fields { FIELDS_VERSION } else { VERSION },
+            has_fields,
             n,
             |i| docs.get(i).id,
             |i| docs.get(i).popularity,
@@ -1351,7 +1361,7 @@ impl Segment {
 
     /// The indexed words of `local`'s text, repeats included.
     pub(crate) fn doc_words(&self, local: usize) -> Vec<String> {
-        let lower = text::lower(&self.text(local));
+        let lower = text::normalize(&self.text(local), self.config.fold);
         indexed_words(&lower, self.config.min_word_chars)
             .map(str::to_owned)
             .collect()
@@ -1442,15 +1452,23 @@ impl Segment {
             return Err(Error::Corrupt("not a completype segment".into()));
         }
         let version = r.u64()?;
-        if version != VERSION && version != FIELDS_VERSION {
+        if !matches!(version, VERSION | FIELDS_VERSION | FLAGS_VERSION) {
             return Err(Error::Corrupt(format!(
                 "unsupported segment version {version}"
             )));
         }
         let (min_word_chars, max_edit_distance, fuzzy_prefix_chars, vector_bits) =
             (r.u8()?, r.u8()?, r.u8()?, r.u8()?);
-        let mut code = || Dictionary::from_code(r.u8()?);
-        let layout = Layout { aliases: code()? };
+        let layout = Layout {
+            aliases: Dictionary::from_code(r.u8()?)?,
+        };
+        let (flags, fold) = match version {
+            FLAGS_VERSION => (r.u8()?, r.u8()?),
+            FIELDS_VERSION => (HAS_FIELDS, 0),
+            _ => (0, 0),
+        };
+        let fold =
+            Fold::from_code(fold).ok_or_else(|| Error::Corrupt(format!("unknown fold {fold}")))?;
         let max_score = f64::from_bits(r.u64()?);
         let compact_keys = layout.aliases == Dictionary::CompactTrie;
         let config = BuildOptions {
@@ -1460,6 +1478,7 @@ impl Segment {
             vector_bits,
             compact_keys,
             build_threads: 1,
+            fold,
             layout,
         };
         let ids = Blocked::read(&mut r, full)?;
@@ -1473,7 +1492,7 @@ impl Segment {
         let texts = FsstColumn::read(&mut r, n, full)?;
         let keys = KeyColumn::read(&mut r, n, full)?;
         let vectors = Vectors::read(&mut r, n, full)?;
-        let fields = (version == FIELDS_VERSION)
+        let fields = (flags & HAS_FIELDS != 0)
             .then(|| FsstColumn::read(&mut r, n, full))
             .transpose()?;
         let titles = Titles::read(&mut r, n)?;
@@ -1895,7 +1914,7 @@ type Section<'s> = Box<dyn FnOnce(&mut Writer) -> Result<(), Error> + Send + 's>
 fn write_header(
     sink: &mut Sink,
     config: BuildOptions,
-    version: u64,
+    has_fields: bool,
     n: usize,
     id: impl Fn(usize) -> u64,
     weight: impl Fn(usize) -> f32 + Sync,
@@ -1905,6 +1924,12 @@ fn write_header(
     let layout = config.effective_layout();
     let mut w = Writer::spilling(sink);
     w.raw(MAGIC);
+    // The oldest version that can hold the segment, so older releases still read what they can.
+    let version = match (config.fold, has_fields) {
+        (Fold::None, false) => VERSION,
+        (Fold::None, true) => FIELDS_VERSION,
+        _ => FLAGS_VERSION,
+    };
     w.u64(version);
     w.raw(&[
         config.min_word_chars,
@@ -1913,6 +1938,9 @@ fn write_header(
         config.vector_bits,
     ]);
     w.raw(&[layout.aliases.code()]);
+    if version == FLAGS_VERSION {
+        w.raw(&[if has_fields { HAS_FIELDS } else { 0 }, config.fold.code()]);
+    }
     let factor = crate::index::POPULARITY_WEIGHT * 10.0;
     let max_score = crate::index::max_score_of(|| {
         (0..n).into_par_iter().map(|i| {
