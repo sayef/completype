@@ -31,4 +31,5 @@ def connect(
     build_threads: int = 1,
     fold: Literal["none", "accents"] = "none",
     alias_typos: bool = False,
+    initialisms: bool = False,
 ) -> Database: ...

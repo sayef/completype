@@ -13,6 +13,7 @@ class MatchKind(StrEnum):
     FUZZY = "fuzzy"
     SYNONYM = "synonym"
     FUZZY_SYNONYM = "fuzzy_synonym"
+    INITIALISM = "initialism"
     SEMANTIC = "semantic"
 
     def __repr__(self) -> str:

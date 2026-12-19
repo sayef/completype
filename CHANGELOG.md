@@ -20,6 +20,10 @@ All notable changes to this project are documented here. The format follows
   `MatchKind::FuzzySynonym` and ranked among the other corrections. Segments built with `alias_typos`
   use segment format 23 and cannot share an index with segments built without it; queries without
   `alias_weight` rank as before.
+- Derived initialisms: the build option `initialisms` lets "ibm" and "I.B.M." find "International
+  Business Machines": each word's first letter, or all letters of a short all-caps word, with and without
+  function words such as "of". They match whole, rank below prefix matches and explicit abbreviations,
+  and are reported as `MatchKind::Initialism`. Segments built with it use segment format 23.
 
 ## [0.3.0](https://github.com/sayef/completype/compare/v0.2.7...v0.3.0) - 2026-12-16
 

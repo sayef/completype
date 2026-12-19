@@ -11,6 +11,8 @@ use crate::{fuzzy, text, Index};
 
 /// Shorter queries are not corrected: one edit away from two characters is almost anything.
 const MIN_CORRECTED_CHARS: usize = 3;
+/// A derived initialism ranks below a prefix match of the same text.
+const INITIALISM_WEIGHT: f64 = 0.85;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -26,6 +28,8 @@ pub enum MatchKind {
     Synonym,
     /// Found through a synonym after correcting a typo; only with an alias weight.
     FuzzySynonym,
+    /// The query is an initialism of the text, such as "ibm" for "International Business Machines".
+    Initialism,
 }
 
 impl MatchKind {
@@ -39,6 +43,7 @@ impl MatchKind {
             Self::Semantic => "semantic",
             Self::Synonym => "synonym",
             Self::FuzzySynonym => "fuzzy_synonym",
+            Self::Initialism => "initialism",
         }
     }
 
@@ -261,6 +266,7 @@ struct Merged {
     /// The corrected query's own score for the document.
     fuzzy_score: f64,
     is_abbreviation: bool,
+    is_initialism: bool,
     is_exact: bool,
     /// Ranked by a synonym rather than by its text.
     via_alias: bool,
@@ -1236,6 +1242,25 @@ impl Index {
                 },
             );
         }
+        if let Some(initialism) = text::as_initialism(q).filter(|_| self.segment_config.initialisms)
+        {
+            for (doc, _) in self.get(Field::Initialism, &initialism) {
+                // Prefix matches and explicit abbreviations keep their place.
+                let kept = merged
+                    .get(&doc)
+                    .is_some_and(|p| p.fuzzy_distance == 0 && p.from_prefix);
+                if !kept {
+                    merged.insert(
+                        doc,
+                        Merged {
+                            from_prefix: true,
+                            is_initialism: true,
+                            ..Merged::default()
+                        },
+                    );
+                }
+            }
+        }
 
         // The f32/f64 mix is part of the scoring contract; changing it changes scores.
         let factor = self.config.popularity_weight * 10.0;
@@ -1299,6 +1324,9 @@ impl Index {
                 if single_word_query && !self.is_single_word(doc) && word_bonus.contains(&doc) {
                     score += 25.0;
                 }
+                if m.is_initialism {
+                    score *= INITIALISM_WEIGHT;
+                }
                 score *= multiplier;
                 // A direct match beats a correction; otherwise the higher score wins.
                 let (score, m) = match by_alias {
@@ -1339,6 +1367,8 @@ impl Index {
                 MatchKind::Exact
             } else if m.is_abbreviation {
                 MatchKind::Abbreviation
+            } else if m.is_initialism {
+                MatchKind::Initialism
             } else if m.from_prefix {
                 MatchKind::Prefix
             } else {
@@ -1365,6 +1395,7 @@ impl Index {
                     MatchKind::Exact
                         | MatchKind::Prefix
                         | MatchKind::Abbreviation
+                        | MatchKind::Initialism
                         | MatchKind::Synonym
                 )
             });

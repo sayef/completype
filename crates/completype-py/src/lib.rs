@@ -362,6 +362,7 @@ fn build_options(
     build_threads: usize,
     fold: &str,
     alias_typos: bool,
+    initialisms: bool,
 ) -> PyResult<completype_rs::BuildOptions> {
     let fold = match fold {
         "none" => completype_rs::Fold::None,
@@ -380,7 +381,8 @@ fn build_options(
         .compact_keys(compact_keys)
         .build_threads(build_threads)
         .fold(fold)
-        .alias_typos(alias_typos))
+        .alias_typos(alias_typos)
+        .initialisms(initialisms))
 }
 
 fn index_options(
@@ -634,7 +636,7 @@ impl SegmentWriter {
     #[new]
     #[pyo3(signature = (
         directory, *, memory_budget = completype_rs::SegmentWriter::DEFAULT_MEMORY_BUDGET,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false, initialisms = false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -648,6 +650,7 @@ impl SegmentWriter {
         build_threads: usize,
         fold: &str,
         alias_typos: bool,
+        initialisms: bool,
     ) -> PyResult<Self> {
         let options = build_options(
             min_word_chars,
@@ -658,6 +661,7 @@ impl SegmentWriter {
             build_threads,
             fold,
             alias_typos,
+            initialisms,
         )?;
         let writer = completype_rs::SegmentWriter::new(options, directory)
             .map_err(to_py_err)?
@@ -761,7 +765,7 @@ impl Segment {
     #[staticmethod]
     #[pyo3(signature = (
         documents, deletes = Vec::new(), vectors = None, *,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false, initialisms = false,
         path = None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -778,6 +782,7 @@ impl Segment {
         build_threads: usize,
         fold: &str,
         alias_typos: bool,
+        initialisms: bool,
         path: Option<PathBuf>,
     ) -> PyResult<Self> {
         let options = build_options(
@@ -789,6 +794,7 @@ impl Segment {
             build_threads,
             fold,
             alias_typos,
+            initialisms,
         )?;
         let mut builder = builder(py, documents, vectors.as_ref(), options)?;
         for id in numeric_ids(deletes) {
@@ -1176,7 +1182,7 @@ impl Index {
     #[staticmethod]
     #[pyo3(signature = (
         documents, vectors = None, *, max_score = None, popularity_weight = 0.4,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, build_threads = 1, fold = "none", alias_typos = false,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, build_threads = 1, fold = "none", alias_typos = false, initialisms = false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_documents(
@@ -1192,6 +1198,7 @@ impl Index {
         build_threads: usize,
         fold: &str,
         alias_typos: bool,
+        initialisms: bool,
     ) -> PyResult<Self> {
         let build = build_options(
             min_word_chars,
@@ -1202,6 +1209,7 @@ impl Index {
             build_threads,
             fold,
             alias_typos,
+            initialisms,
         )?;
         let builder = builder(py, documents, vectors.as_ref(), build)?;
         let options = index_options(max_score, popularity_weight, 3, 100, 10_000, 1);
@@ -1970,7 +1978,7 @@ impl Database {
     #[new]
     #[pyo3(signature = (
         url, options = None, cache_dir = None, *, tags = None,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false, initialisms = false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1987,6 +1995,7 @@ impl Database {
         build_threads: usize,
         fold: &str,
         alias_typos: bool,
+        initialisms: bool,
     ) -> PyResult<Self> {
         let options = options.unwrap_or_default();
         let database = py
@@ -2006,6 +2015,7 @@ impl Database {
             build_threads,
             fold,
             alias_typos,
+            initialisms,
         )?;
         Ok(Self(database.with_build_options(build)))
     }
@@ -2954,7 +2964,7 @@ impl Client {
     #[new]
     #[pyo3(signature = (
         url = "memory://", *, sync_every = Some(5.0), cache_dir = None, options = None, tags = None,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false,
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false, initialisms = false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -2972,6 +2982,7 @@ impl Client {
         build_threads: usize,
         fold: &str,
         alias_typos: bool,
+        initialisms: bool,
     ) -> PyResult<Self> {
         let build = build_options(
             min_word_chars,
@@ -2982,6 +2993,7 @@ impl Client {
             build_threads,
             fold,
             alias_typos,
+            initialisms,
         )?;
         let connect = completype_rs::ConnectOptions::default()
             .sync_every(sync_every.map(|s| Duration::from_secs_f64(s.max(0.001))))
