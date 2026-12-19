@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::index::{char_count, current_filter, with_filter, Field};
+use crate::index::{char_count, current_filter, with_filter, Field, Vocab};
 use crate::{fuzzy, text, Index};
 
 /// Shorter queries are not corrected: one edit away from two characters is almost anything.
@@ -24,6 +24,8 @@ pub enum MatchKind {
     Semantic,
     /// Found through one of the document's synonyms.
     Synonym,
+    /// Found through a synonym after correcting a typo; only with an alias weight.
+    FuzzySynonym,
 }
 
 impl MatchKind {
@@ -36,7 +38,13 @@ impl MatchKind {
             Self::Fuzzy => "fuzzy",
             Self::Semantic => "semantic",
             Self::Synonym => "synonym",
+            Self::FuzzySynonym => "fuzzy_synonym",
         }
+    }
+
+    /// Whether the query was corrected to find it; such matches rank below direct ones.
+    pub fn is_corrected(self) -> bool {
+        matches!(self, Self::Fuzzy | Self::FuzzySynonym)
     }
 }
 
@@ -75,6 +83,8 @@ pub struct SearchOptions {
     /// In layered searches, search a layer whose index does not exist as empty instead of failing.
     pub ignore_missing_layers: bool,
     layer_weights: LayerWeights,
+    /// Bits of the weight synonym matches rank at beside direct ones; `None` leaves them out.
+    alias_weight: Option<u64>,
 }
 
 /// Compared by bit pattern, so that `SearchOptions` stays `Eq`.
@@ -106,6 +116,7 @@ impl SearchOptions {
             context_groups: Vec::new(),
             ignore_missing_layers: false,
             layer_weights: LayerWeights::default(),
+            alias_weight: None,
         }
     }
 
@@ -141,6 +152,22 @@ impl SearchOptions {
     pub fn layer_weights(mut self, weights: impl IntoIterator<Item = f64>) -> Self {
         self.layer_weights = LayerWeights(weights.into_iter().collect());
         self
+    }
+
+    /// Ranks synonym matches with direct ones, their scores times `weight`, clamped to 0..=1 (0
+    /// leaves them out); with typo-tolerant aliases built, misspelt synonyms join the corrections.
+    pub fn alias_weight(mut self, weight: f64) -> Self {
+        let weight = if weight.is_nan() {
+            0.0
+        } else {
+            weight.clamp(0.0, 1.0)
+        };
+        self.alias_weight = Some(weight.to_bits());
+        self
+    }
+
+    pub(crate) fn alias_weight_value(&self) -> Option<f64> {
+        self.alias_weight.map(f64::from_bits)
     }
 
     pub(crate) fn layer_weight(&self, layer: usize) -> f64 {
@@ -180,10 +207,43 @@ pub(crate) struct CachedHit {
 /// Corrected words or phrases with their edit distance and dictionary frequency.
 type Corrections = Vec<(String, usize, u32)>;
 
-/// Fuzzy lookups repeated within one request.
+/// Fuzzy lookups repeated within one request, and its alias weight.
 #[derive(Default)]
 struct Memo {
-    fuzzy: std::cell::RefCell<FxHashMap<(String, usize, bool), Corrections>>,
+    fuzzy: std::cell::RefCell<FxHashMap<(String, usize, bool, Vocab), Corrections>>,
+    alias_weight: Option<f64>,
+}
+
+/// How a document's best synonym met the query.
+#[derive(Clone, Copy)]
+struct AliasMatch {
+    chars: usize,
+    exact: bool,
+    distance: usize,
+    rank: usize,
+}
+
+impl AliasMatch {
+    /// The score a text matching as the synonym did gets, before popularity.
+    fn score(&self) -> f64 {
+        let len = self.chars as f64 * 0.1;
+        let score = if self.distance > 0 {
+            20.0 * 0.15f64.powf((self.distance - 1) as f64)
+                + (5.0 - self.rank as f64).max(0.0)
+                + 0.25 * (90.0 - len)
+        } else if self.exact {
+            150.0
+        } else {
+            90.0
+        };
+        score - len
+    }
+
+    /// Closer first, then whole, then shorter.
+    fn better_than(&self, other: &Self) -> bool {
+        (self.distance, !self.exact, self.chars, self.rank)
+            < (other.distance, !other.exact, other.chars, other.rank)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -202,6 +262,8 @@ struct Merged {
     fuzzy_score: f64,
     is_abbreviation: bool,
     is_exact: bool,
+    /// Ranked by a synonym rather than by its text.
+    via_alias: bool,
 }
 
 impl Index {
@@ -212,7 +274,7 @@ impl Index {
 
     pub fn complete_with(&self, query: &str, options: &SearchOptions) -> Vec<Suggestion> {
         let hits = with_filter(self.filter_of(options), || {
-            self.ranked(query, options.limit)
+            self.ranked(query, options.limit, options.alias_weight_value())
         });
         hits.into_iter()
             .map(|(doc, score, kind)| self.suggestion(doc, score, kind, Some(query)))
@@ -220,17 +282,31 @@ impl Index {
     }
 
     /// Document numbers, scores and kinds of the best `limit` completions.
-    fn ranked(&self, query: &str, limit: usize) -> Vec<(u32, f64, MatchKind)> {
+    fn ranked(
+        &self,
+        query: &str,
+        limit: usize,
+        alias_weight: Option<f64>,
+    ) -> Vec<(u32, f64, MatchKind)> {
         let lower = self.norm(query);
         let stripped = text::strip(&lower);
-        if let Some(cached) = self.short_query(stripped) {
+        // Cached short queries hold direct matches by text only.
+        if let Some(cached) = alias_weight
+            .is_none()
+            .then(|| self.short_query(stripped))
+            .flatten()
+        {
             return cached
                 .iter()
                 .take(limit)
                 .map(|h| (h.doc, f64::from(h.score), h.kind))
                 .collect();
         }
-        let mut hits = self.raw_autocomplete(&Memo::default(), query, limit, 0);
+        let memo = Memo {
+            alias_weight,
+            ..Memo::default()
+        };
+        let mut hits = self.raw_autocomplete(&memo, query, limit, 0);
         hits.truncate(limit);
         let mut ranked: Vec<_> = hits.into_iter().map(|h| (h.doc, h.score, h.kind)).collect();
         if ranked.len() < limit {
@@ -243,7 +319,7 @@ impl Index {
                 .filter(|w| text::char_len(w) >= min_chars)
                 .collect();
             if !kept.is_empty() && kept.len() < words.len() {
-                let mut relaxed = self.ranked(&kept.join(" "), limit);
+                let mut relaxed = self.ranked(&kept.join(" "), limit, alias_weight);
                 let floor = ranked.iter().map(|h| h.1).reduce(f64::min);
                 if let (Some(floor), Some(top)) = (floor, relaxed.first().map(|h| h.1)) {
                     if top > 0.0 {
@@ -448,12 +524,17 @@ impl Index {
         query: &str,
         max_results: usize,
         prefix: bool,
+        vocab: Vocab,
     ) -> Corrections {
-        if !self.has_words || query.is_empty() {
+        let has_words = match vocab {
+            Vocab::Titles => self.has_words,
+            Vocab::Aliases => self.segment_config.alias_typos,
+        };
+        if !has_words || query.is_empty() {
             return Vec::new();
         }
         let lower = self.norm(query);
-        let key = (lower, max_results, prefix);
+        let key = (lower, max_results, prefix, vocab);
         if let Some(hit) = memo.fuzzy.borrow().get(&key) {
             return hit.clone();
         }
@@ -471,7 +552,7 @@ impl Index {
         let args = rapidfuzz::distance::osa::Args::default().score_cutoff(max_distance);
         let mut prefixes: FxHashMap<&str, (usize, u32)> = FxHashMap::default();
         let mut matches: Vec<(&str, usize, u32)> = Vec::new();
-        for (word, freq) in self.fuzzy_candidates(&variants) {
+        for (word, freq) in self.fuzzy_candidates(&variants, vocab) {
             let word_len = char_count(word.as_bytes());
             if freq == 0 {
                 continue;
@@ -747,14 +828,14 @@ impl Index {
                 // Its corrections are tried beside it, as short prefixes find few candidates.
                 corrected.push(word.to_owned());
                 alternatives.extend(
-                    self.fuzzy_search(memo, word, 3, prefix)
+                    self.fuzzy_search(memo, word, 3, prefix, Vocab::Titles)
                         .into_iter()
                         .filter(|(_, d, _)| *d > 0)
                         .map(|(alt, d, _)| (i, alt, d)),
                 );
                 continue;
             }
-            let found = self.fuzzy_search(memo, word, 64, prefix);
+            let found = self.fuzzy_search(memo, word, 64, prefix, Vocab::Titles);
             // Beside other words, a correction that some document holds with them comes first,
             // when the word needs one or the query as typed matched nothing.
             let needed = stuck || found.first().is_some_and(|(_, d, _)| *d > 0);
@@ -829,8 +910,14 @@ impl Index {
                 for split in 3..chars.len() - 2 {
                     let left: String = chars[..split].iter().collect();
                     let right: String = chars[split..].iter().collect();
-                    let left = self.fuzzy_search(memo, &left, 1, false).into_iter().next();
-                    let right = self.fuzzy_search(memo, &right, 1, false).into_iter().next();
+                    let left = self
+                        .fuzzy_search(memo, &left, 1, false, Vocab::Titles)
+                        .into_iter()
+                        .next();
+                    let right = self
+                        .fuzzy_search(memo, &right, 1, false, Vocab::Titles)
+                        .into_iter()
+                        .next();
                     if let (Some((lw, ld, _)), Some((rw, rd, _))) = (left, right) {
                         if ld <= 1 && rd <= 1 {
                             let compound = format!("{lw} {rw}");
@@ -867,13 +954,100 @@ impl Index {
             .filter(|(p, _)| *p != lower)
             .collect();
         let mut seen: FxHashSet<String> = phrases.iter().map(|p| p.0.clone()).collect();
-        for (word, distance, _) in self.fuzzy_search(memo, &lower, 5, false) {
+        for (word, distance, _) in self.fuzzy_search(memo, &lower, 5, false, Vocab::Titles) {
             if word != lower && distance > 0 && seen.insert(word.clone()) {
                 phrases.push((word, distance));
             }
         }
         phrases.sort_by_key(|p| p.1);
         phrases.truncate(max_results);
+        phrases
+    }
+
+    /// Each document's best synonym starting with `q`, or with a correction of it.
+    fn alias_matches(&self, memo: &Memo, q: &str, fetch: usize) -> FxHashMap<u32, AliasMatch> {
+        let mut found: FxHashMap<u32, AliasMatch> = FxHashMap::default();
+        let visit = |found: &mut FxHashMap<u32, AliasMatch>, phrase: &str, distance, rank| {
+            self.scan(Field::Alias, phrase, fetch, |key, doc, kind| {
+                if kind != 0 {
+                    return;
+                }
+                let alias = &key[..key.len() - 1];
+                let found_now = AliasMatch {
+                    chars: char_count(alias),
+                    exact: alias == phrase.as_bytes(),
+                    distance,
+                    rank,
+                };
+                found
+                    .entry(doc)
+                    .and_modify(|m| {
+                        if found_now.better_than(m) {
+                            *m = found_now;
+                        }
+                    })
+                    .or_insert(found_now);
+            });
+        };
+        if q.is_empty() {
+            return found;
+        }
+        visit(&mut found, q, 0, 0);
+        if found.len() < fetch && text::char_len(q) >= MIN_CORRECTED_CHARS {
+            for (rank, (phrase, distance)) in
+                self.alias_corrections(memo, q).into_iter().enumerate()
+            {
+                visit(&mut found, &phrase, distance, rank);
+            }
+        }
+        found
+    }
+
+    /// Corrections of `q` toward the words of synonyms, closest first; the last word as a prefix.
+    fn alias_corrections(&self, memo: &Memo, q: &str) -> Vec<(String, usize)> {
+        if !self.segment_config.alias_typos {
+            return Vec::new();
+        }
+        let words: Vec<&str> = text::words(q).collect();
+        let min_chars = (self.segment_config.min_word_chars as usize).max(2);
+        let mut corrected: Vec<String> = Vec::with_capacity(words.len());
+        let mut alternatives: Vec<(usize, String, usize)> = Vec::new();
+        let mut total = 0;
+        for (i, &word) in words.iter().enumerate() {
+            let last = i + 1 == words.len();
+            if text::char_len(word) < min_chars || self.has_alias_word(word, last) {
+                corrected.push(word.to_owned());
+                continue;
+            }
+            let prefix = last && text::char_len(word) >= MIN_CORRECTED_CHARS;
+            let found = self.fuzzy_search(memo, word, 3, prefix, Vocab::Aliases);
+            match found.first() {
+                Some((best, distance, _)) if *distance > 0 => {
+                    corrected.push(best.clone());
+                    total += distance;
+                    alternatives.extend(
+                        found[1..]
+                            .iter()
+                            .filter(|(_, d, _)| *d > 0)
+                            .map(|(alt, d, _)| (i, alt.clone(), d.saturating_sub(*distance))),
+                    );
+                }
+                _ => corrected.push(word.to_owned()),
+            }
+        }
+        if total == 0 {
+            return Vec::new();
+        }
+        let mut phrases = vec![(corrected.join(" "), total)];
+        for (i, alt, extra) in alternatives {
+            let mut words = corrected.clone();
+            words[i] = alt;
+            phrases.push((words.join(" "), total + extra));
+        }
+        phrases.sort_by_key(|p| p.1);
+        let mut seen = FxHashSet::default();
+        phrases.retain(|p| seen.insert(p.0.clone()));
+        phrases.truncate(3);
         phrases
     }
 
@@ -1074,12 +1248,38 @@ impl Index {
         } else {
             FxHashSet::default()
         };
+        // With an alias weight, synonyms compete with the texts; a document keeps its better match.
+        let alias_weight = memo.alias_weight.filter(|&w| depth == 0 && w > 0.0);
+        let aliases = match alias_weight {
+            Some(_) => self.alias_matches(memo, q, fetch_prefix),
+            None => FxHashMap::default(),
+        };
+        let by_alias_only: Vec<u32> = aliases
+            .keys()
+            .copied()
+            .filter(|doc| !merged.contains_key(doc))
+            .collect();
         // Score, text length and id are read once per document, for the sort below.
         let mut scored: Vec<(f64, u16, u64, u32, Merged)> = merged
             .into_iter()
+            .map(|(doc, m)| (doc, Some(m)))
+            .chain(by_alias_only.into_iter().map(|doc| (doc, None)))
             .map(|(doc, m)| {
                 let weight = self.weight(doc);
                 let multiplier = f64::from(1.0f32 + weight.max(0.0) * factor as f32);
+                let len = self.text_len(doc);
+                let by_alias = aliases.get(&doc).map(|a| {
+                    let m = Merged {
+                        fuzzy_distance: a.distance,
+                        via_alias: true,
+                        ..Merged::default()
+                    };
+                    (a.score() * multiplier * alias_weight.unwrap_or(1.0), m)
+                });
+                let Some(m) = m else {
+                    let (score, m) = by_alias.expect("found by a synonym");
+                    return (score, len, self.id_key(doc), doc, m);
+                };
                 let mut score = if m.fuzzy_distance > 0 {
                     let base = 20.0 * 0.15f64.powf((m.fuzzy_distance - 1) as f64);
                     // The corrected query's own score, without the popularity applied below.
@@ -1095,12 +1295,18 @@ impl Index {
                 } else {
                     30.0
                 };
-                let len = self.text_len(doc);
                 score -= f64::from(len) * 0.1;
                 if single_word_query && !self.is_single_word(doc) && word_bonus.contains(&doc) {
                     score += 25.0;
                 }
                 score *= multiplier;
+                // A direct match beats a correction; otherwise the higher score wins.
+                let (score, m) = match by_alias {
+                    Some((s, a)) if (a.fuzzy_distance > 0, -s) < (m.fuzzy_distance > 0, -score) => {
+                        (s, a)
+                    }
+                    _ => (score, m),
+                };
                 (score, len, self.id_key(doc), doc, m)
             })
             .collect();
@@ -1119,14 +1325,17 @@ impl Index {
         for (score, _, _, doc, m) in scored {
             let score = (score / self.max_score).min(1.0);
             if m.fuzzy_distance > 0 {
-                fuzzy_results.push(RawHit {
-                    doc,
-                    score,
-                    kind: MatchKind::Fuzzy,
-                });
+                let kind = if m.via_alias {
+                    MatchKind::FuzzySynonym
+                } else {
+                    MatchKind::Fuzzy
+                };
+                fuzzy_results.push(RawHit { doc, score, kind });
                 continue;
             }
-            let kind = if m.is_exact {
+            let kind = if m.via_alias {
+                MatchKind::Synonym
+            } else if m.is_exact {
                 MatchKind::Exact
             } else if m.is_abbreviation {
                 MatchKind::Abbreviation
@@ -1153,7 +1362,10 @@ impl Index {
             let has_direct = results.iter().any(|h| {
                 matches!(
                     h.kind,
-                    MatchKind::Exact | MatchKind::Prefix | MatchKind::Abbreviation
+                    MatchKind::Exact
+                        | MatchKind::Prefix
+                        | MatchKind::Abbreviation
+                        | MatchKind::Synonym
                 )
             });
             if !has_direct {
@@ -1181,7 +1393,7 @@ fn merge_split(
     limit: usize,
 ) -> Vec<RawHit> {
     let (direct, fuzzy): (Vec<RawHit>, Vec<RawHit>) =
-        own.into_iter().partition(|h| h.kind != MatchKind::Fuzzy);
+        own.into_iter().partition(|h| !h.kind.is_corrected());
     let mut merged = if corrected {
         split.iter_mut().for_each(|h| h.kind = MatchKind::Fuzzy);
         if let (Some(top), Some(floor)) = (

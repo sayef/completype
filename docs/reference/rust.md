@@ -89,7 +89,7 @@ database is opened with `Database::open`.
 | [`connect`](https://docs.rs/completype/latest/completype/fn.connect.html), [`ConnectOptions`](https://docs.rs/completype/latest/completype/struct.ConnectOptions.html) | `store` | Opens a client on the database at a URL: `sync_every`, `cache_dir`, `storage` options, `build` and `index` options. |
 | [`Client`](https://docs.rs/completype/latest/completype/struct.Client.html) | `store` | A database and its collections: `collections`, `collection`, `create_collection`, `get_or_create_collection`, `drop_collection`, `sync`, and `database()`. |
 | [`Collection`](https://docs.rs/completype/latest/completype/struct.Collection.html) | `store` | Named documents: `add`, `delete`, `complete`, `optimize` and `stats`. |
-| [`Query`](https://docs.rs/completype/latest/completype/struct.Query.html) | `store` | `limit`, `aliases`, `layers`, `contexts` and `vector`, with chainable setters. |
+| [`Query`](https://docs.rs/completype/latest/completype/struct.Query.html) | `store` | `limit`, `aliases`, `alias_weight`, `layers`, `contexts` and `vector`, with chainable setters. |
 | [`Completion`](https://docs.rs/completype/latest/completype/struct.Completion.html) | `store` | A result: `id`, `key`, `text`, `score`, `kind`, byte-range `highlights` and `collection`. |
 | [`CollectionStats`](https://docs.rs/completype/latest/completype/struct.CollectionStats.html) | `store` | Size and freshness, from `Collection::stats`. |
 | [`Optimize`](https://docs.rs/completype/latest/completype/enum.Optimize.html) | `store` | `Auto { policy, min_interval }` or `Off`. |

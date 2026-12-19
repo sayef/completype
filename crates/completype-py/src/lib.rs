@@ -352,6 +352,7 @@ fn char_ranges(text: &str, ranges: &[Range<usize>]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_options(
     min_word_chars: u8,
     max_edit_distance: u8,
@@ -360,6 +361,7 @@ fn build_options(
     compact_keys: bool,
     build_threads: usize,
     fold: &str,
+    alias_typos: bool,
 ) -> PyResult<completype_rs::BuildOptions> {
     let fold = match fold {
         "none" => completype_rs::Fold::None,
@@ -377,7 +379,8 @@ fn build_options(
         .vector_bits(vector_bits)
         .compact_keys(compact_keys)
         .build_threads(build_threads)
-        .fold(fold))
+        .fold(fold)
+        .alias_typos(alias_typos))
 }
 
 fn index_options(
@@ -631,7 +634,7 @@ impl SegmentWriter {
     #[new]
     #[pyo3(signature = (
         directory, *, memory_budget = completype_rs::SegmentWriter::DEFAULT_MEMORY_BUDGET,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none",
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -644,6 +647,7 @@ impl SegmentWriter {
         compact_keys: bool,
         build_threads: usize,
         fold: &str,
+        alias_typos: bool,
     ) -> PyResult<Self> {
         let options = build_options(
             min_word_chars,
@@ -653,6 +657,7 @@ impl SegmentWriter {
             compact_keys,
             build_threads,
             fold,
+            alias_typos,
         )?;
         let writer = completype_rs::SegmentWriter::new(options, directory)
             .map_err(to_py_err)?
@@ -756,7 +761,7 @@ impl Segment {
     #[staticmethod]
     #[pyo3(signature = (
         documents, deletes = Vec::new(), vectors = None, *,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none",
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false,
         path = None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -772,6 +777,7 @@ impl Segment {
         compact_keys: bool,
         build_threads: usize,
         fold: &str,
+        alias_typos: bool,
         path: Option<PathBuf>,
     ) -> PyResult<Self> {
         let options = build_options(
@@ -782,6 +788,7 @@ impl Segment {
             compact_keys,
             build_threads,
             fold,
+            alias_typos,
         )?;
         let mut builder = builder(py, documents, vectors.as_ref(), options)?;
         for id in numeric_ids(deletes) {
@@ -1169,7 +1176,7 @@ impl Index {
     #[staticmethod]
     #[pyo3(signature = (
         documents, vectors = None, *, max_score = None, popularity_weight = 0.4,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, build_threads = 1, fold = "none",
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, build_threads = 1, fold = "none", alias_typos = false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_documents(
@@ -1184,6 +1191,7 @@ impl Index {
         vector_bits: u8,
         build_threads: usize,
         fold: &str,
+        alias_typos: bool,
     ) -> PyResult<Self> {
         let build = build_options(
             min_word_chars,
@@ -1193,6 +1201,7 @@ impl Index {
             false,
             build_threads,
             fold,
+            alias_typos,
         )?;
         let builder = builder(py, documents, vectors.as_ref(), build)?;
         let options = index_options(max_score, popularity_weight, 3, 100, 10_000, 1);
@@ -1205,8 +1214,9 @@ impl Index {
         Ok(Self(Arc::new(index)))
     }
 
-    /// Ranked completions: exact, prefix, abbreviation, infix and typo-tolerant matches.
-    #[pyo3(signature = (query, limit = 10, *, contexts = None, context_groups = None))]
+    /// Ranked completions: exact, prefix, abbreviation, infix and typo-tolerant matches;
+    /// `alias_weight` ranks synonym matches with them at that weight.
+    #[pyo3(signature = (query, limit = 10, *, contexts = None, context_groups = None, alias_weight = None))]
     fn complete(
         &self,
         py: Python<'_>,
@@ -1214,8 +1224,15 @@ impl Index {
         limit: usize,
         contexts: Option<Vec<String>>,
         context_groups: Option<Vec<Vec<String>>>,
+        alias_weight: Option<f64>,
     ) -> PyResult<Vec<Suggestion>> {
-        let options = search_options(limit, contexts, context_groups);
+        let mut options = search_options(limit, contexts, context_groups);
+        if let Some(weight) = alias_weight {
+            if !(weight.is_finite() && weight > 0.0 && weight <= 1.0) {
+                return Err(invalid("alias_weight must be in (0, 1]"));
+            }
+            options = options.alias_weight(weight);
+        }
         let hits = py.detach(|| self.0.complete_with(query, &options));
         unlayered(py, hits, Suggestion::from)
     }
@@ -1953,7 +1970,7 @@ impl Database {
     #[new]
     #[pyo3(signature = (
         url, options = None, cache_dir = None, *, tags = None,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none",
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1969,6 +1986,7 @@ impl Database {
         compact_keys: bool,
         build_threads: usize,
         fold: &str,
+        alias_typos: bool,
     ) -> PyResult<Self> {
         let options = options.unwrap_or_default();
         let database = py
@@ -1987,6 +2005,7 @@ impl Database {
             compact_keys,
             build_threads,
             fold,
+            alias_typos,
         )?;
         Ok(Self(database.with_build_options(build)))
     }
@@ -2935,7 +2954,7 @@ impl Client {
     #[new]
     #[pyo3(signature = (
         url = "memory://", *, sync_every = Some(5.0), cache_dir = None, options = None, tags = None,
-        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none",
+        min_word_chars = 3, max_edit_distance = 2, fuzzy_prefix_chars = 7, vector_bits = 4, compact_keys = false, build_threads = 1, fold = "none", alias_typos = false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -2952,6 +2971,7 @@ impl Client {
         compact_keys: bool,
         build_threads: usize,
         fold: &str,
+        alias_typos: bool,
     ) -> PyResult<Self> {
         let build = build_options(
             min_word_chars,
@@ -2961,6 +2981,7 @@ impl Client {
             compact_keys,
             build_threads,
             fold,
+            alias_typos,
         )?;
         let connect = completype_rs::ConnectOptions::default()
             .sync_every(sync_every.map(|s| Duration::from_secs_f64(s.max(0.001))))
@@ -3399,10 +3420,11 @@ impl Collection {
     }
 
     /// Completions for `query`, best first. `aliases` adds synonym matches below the direct ones;
+    /// `alias_weight` instead ranks them with the direct ones at that weight, in (0, 1];
     /// `layers` are collections searched on top of this one, later ones overriding per document id;
     /// `vector` is an embedding of the query, for results ranked by meaning as well. A layer that
     /// does not exist raises `LayerNotFoundError` unless `ignore_missing_layers`.
-    #[pyo3(signature = (query, limit = 10, *, aliases = false, layers = None, contexts = None, context_groups = None, vector = None, ignore_missing_layers = false, layer_weights = None, explain = false))]
+    #[pyo3(signature = (query, limit = 10, *, aliases = false, alias_weight = None, layers = None, contexts = None, context_groups = None, vector = None, ignore_missing_layers = false, layer_weights = None, explain = false))]
     #[allow(clippy::too_many_arguments)]
     fn complete(
         &self,
@@ -3410,6 +3432,7 @@ impl Collection {
         query: &str,
         limit: usize,
         aliases: bool,
+        alias_weight: Option<f64>,
         layers: Option<Vec<String>>,
         contexts: Option<Vec<String>>,
         context_groups: Option<Vec<Vec<String>>>,
@@ -3422,6 +3445,7 @@ impl Collection {
         let options = completype_rs::Query::default()
             .limit(limit)
             .aliases(aliases)
+            .alias_weight(alias_weight)
             .layers(layers.unwrap_or_default())
             .contexts(contexts.unwrap_or_default())
             .context_groups(context_groups.unwrap_or_default())

@@ -138,6 +138,9 @@ pub struct Query {
     pub limit: usize,
     /// Also match synonyms, ranked below direct matches.
     pub aliases: bool,
+    /// Rank synonym matches with direct ones instead, their scores times this weight in (0, 1];
+    /// misspelt synonyms join the corrections when the index was built with `alias_typos`.
+    pub alias_weight: Option<f64>,
     /// Collections searched on top of this one, later ones overriding earlier ones per document id.
     pub layers: Vec<String>,
     /// Only documents tagged with any of these contexts; empty means all.
@@ -159,6 +162,7 @@ impl Default for Query {
         Self {
             limit: 10,
             aliases: false,
+            alias_weight: None,
             layers: Vec::new(),
             contexts: Vec::new(),
             context_groups: Vec::new(),
@@ -173,6 +177,7 @@ impl Default for Query {
 crate::setters!(Query {
     limit: usize,
     aliases: bool,
+    alias_weight: Option<f64>,
     layers: Vec<String>,
     contexts: Vec<String>,
     context_groups: Vec<Vec<String>>,
@@ -766,6 +771,12 @@ impl Collection {
             .map(|n| namespace.as_ref().and_then(|ns| ns.get(n)))
             .collect();
         crate::search::validate_layer_weights(&query.layer_weights, names.len())?;
+        if query
+            .alias_weight
+            .is_some_and(|w| !(w.is_finite() && w > 0.0 && w <= 1.0))
+        {
+            return Err(Error::input("alias_weight must be in (0, 1]"));
+        }
         // The collection itself is empty until its first write is synced; other layers must exist.
         if !query.ignore_missing_layers {
             if let Some(missing) = (1..names.len()).find(|&i| held[i].is_none()) {
@@ -778,18 +789,22 @@ impl Collection {
             }
         }
         let layers: Vec<Option<&Index>> = held.iter().map(|i| i.as_deref()).collect();
-        let search = SearchOptions::new(query.limit)
+        let mut search = SearchOptions::new(query.limit)
             .contexts(query.contexts.iter().cloned())
             .context_groups(query.context_groups.iter().cloned())
             .layer_weights(query.layer_weights.iter().copied());
+        if let Some(weight) = query.alias_weight {
+            search = search.alias_weight(weight);
+        }
         let overfetch = self.inner.engine.overfetch();
         let mut fused: FxHashMap<u64, (Option<f64>, Option<f64>)> = FxHashMap::default();
         let mut out: Vec<Completion> = match &query.vector {
             Some(vector) => {
-                let options = HybridOptions::default()
+                let mut options = HybridOptions::default()
                     .contexts(query.contexts.iter().cloned())
                     .context_groups(query.context_groups.iter().cloned())
                     .layer_weights(query.layer_weights.iter().copied());
+                options.alias_weight = query.alias_weight;
                 crate::engine::layered_hybrid_search(
                     &layers,
                     text,
@@ -819,7 +834,7 @@ impl Collection {
                 .map(|h| completion(h.suggestion, name(h.layer)))
                 .collect(),
         };
-        if query.aliases && out.len() < query.limit {
+        if query.aliases && query.alias_weight.is_none() && out.len() < query.limit {
             let floor = out.iter().map(|c| c.score).fold(f64::INFINITY, f64::min);
             let aliases = layered_complete_aliases(&layers, text, &search, overfetch);
             let top = aliases.first().map_or(0.0, |a| a.suggestion.score);
@@ -942,15 +957,28 @@ fn details(
                 .map(|a| a.text)
         })
     };
+    let max_edits = index.segment_config.max_edit_distance as usize;
+    let fold = index.segment_config.fold;
     let matched = match c.kind {
         MatchKind::Synonym => alias(AliasKind::Synonym, &|a| a.starts_with(&wanted)),
         MatchKind::Abbreviation => alias(AliasKind::Abbreviation, &|a| a == wanted),
+        // The synonym the query meets best: most words met, then fewest edits.
+        MatchKind::FuzzySynonym => index.document(c.id).and_then(|doc| {
+            doc.aliases
+                .into_iter()
+                .filter(|a| a.kind == AliasKind::Synonym)
+                .min_by_key(|a| {
+                    let (words, _) = crate::explain::explain(&a.text, query, max_edits, fold);
+                    let missed = words.iter().filter(|w| w.word.is_none()).count();
+                    let edits: usize = words.iter().map(|w| usize::from(w.edits)).sum();
+                    (missed, edits, a.text.len())
+                })
+                .map(|a| a.text)
+        }),
         _ => None,
     }
     .unwrap_or_else(|| c.text.clone());
-    let max_edits = index.segment_config.max_edit_distance as usize;
-    let (words, unmatched) =
-        crate::explain::explain(&matched, query, max_edits, index.segment_config.fold);
+    let (words, unmatched) = crate::explain::explain(&matched, query, max_edits, fold);
     MatchDetails {
         matched,
         words,
@@ -1202,6 +1230,36 @@ mod tests {
         for c in &hybrid {
             let details = c.details.as_ref().unwrap();
             assert!(details.lexical_score.is_some() && details.semantic_score.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn weighted_aliases_rank_with_texts_and_explain_the_synonym() {
+        let options = ConnectOptions::default()
+            .sync_every(None)
+            .build(BuildOptions::default().alias_typos(true));
+        let client = connect("memory://", options).await.unwrap();
+        let orgs = client
+            .get_or_create_collection("orgs", Optimize::Off)
+            .await
+            .unwrap();
+        orgs.add([
+            Document::keyed("bnp", "Bangladesh Nationalist Party", 0.5)
+                .with_synonym("Jatiyatabadi Dal"),
+            Document::keyed("jp", "Jatiya Party", 0.5),
+        ])
+        .await
+        .unwrap();
+        let weighted = Query::default().alias_weight(Some(0.9)).explain(true);
+        let hits = orgs.complete("jatiyatabdi", &weighted).unwrap();
+        assert_eq!(keys(&hits), ["bnp"]);
+        assert_eq!(hits[0].kind, MatchKind::FuzzySynonym);
+        let details = hits[0].details.as_ref().unwrap();
+        assert_eq!(details.matched, "Jatiyatabadi Dal");
+        assert_eq!(details.edits(), 1);
+        for bad in [0.0, 1.5, f64::NAN] {
+            let query = Query::default().alias_weight(Some(bad));
+            assert!(orgs.complete("jatiya", &query).is_err());
         }
     }
 

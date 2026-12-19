@@ -42,9 +42,16 @@ pub struct HybridOptions {
     pub ignore_missing_layers: bool,
     /// In layered searches, multipliers for each layer's scores, in layer order; missing ones are 1.
     pub layer_weights: Vec<f64>,
+    /// Ranks synonym matches on the lexical side; see [`crate::SearchOptions::alias_weight`].
+    pub alias_weight: Option<f64>,
 }
 
 impl HybridOptions {
+    pub fn alias_weight(mut self, weight: f64) -> Self {
+        self.alias_weight = Some(weight);
+        self
+    }
+
     pub fn ignore_missing_layers(mut self, ignore: bool) -> Self {
         self.ignore_missing_layers = ignore;
         self
@@ -84,11 +91,15 @@ impl HybridOptions {
     }
 
     pub(crate) fn search_options(&self, limit: usize) -> crate::SearchOptions {
-        crate::SearchOptions::new(self.candidate_count(limit))
+        let options = crate::SearchOptions::new(self.candidate_count(limit))
             .contexts(self.contexts.clone())
             .context_groups(self.context_groups.clone())
             .ignore_missing_layers(self.ignore_missing_layers)
-            .layer_weights(self.layer_weights.iter().copied())
+            .layer_weights(self.layer_weights.iter().copied());
+        match self.alias_weight {
+            Some(weight) => options.alias_weight(weight),
+            None => options,
+        }
     }
 
     pub(crate) fn candidate_count(&self, limit: usize) -> usize {

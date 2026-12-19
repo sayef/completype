@@ -29,9 +29,10 @@ const VERSION: u64 = 21;
 /// A segment with stored fields; without any it is still written as `VERSION`, readable by older
 /// releases.
 const FIELDS_VERSION: u64 = 22;
-/// A segment with a flags byte (stored fields, folding); written only when a flag needs it.
+/// A segment with a flags byte (stored fields, folding, alias words); written only when a flag needs it.
 const FLAGS_VERSION: u64 = 23;
 const HAS_FIELDS: u8 = 1;
+const HAS_ALIAS_WORDS: u8 = 2;
 const DOCS_PER_BLOCK: usize = 128;
 const ZSTD_LEVEL: i32 = 3;
 
@@ -62,6 +63,9 @@ pub struct BuildOptions {
     pub build_threads: usize,
     /// How texts and queries are normalised beyond lowercasing. All segments of an index share it.
     pub fold: Fold,
+    /// Index the words of synonyms with their delete variants, so queries with an alias weight
+    /// also correct typos against synonyms. All segments of an index share it.
+    pub alias_typos: bool,
     /// Which structure holds each key set. Chosen per access pattern; overridable for benchmarks only.
     #[doc(hidden)]
     pub layout: Layout,
@@ -75,6 +79,7 @@ crate::setters!(BuildOptions {
     compact_keys: bool,
     build_threads: usize,
     fold: Fold,
+    alias_typos: bool,
 });
 
 impl BuildOptions {
@@ -95,6 +100,7 @@ impl Default for BuildOptions {
             compact_keys: false,
             build_threads: 1,
             fold: Fold::None,
+            alias_typos: false,
             layout: Layout::default(),
         }
     }
@@ -141,11 +147,13 @@ impl BuildOptions {
             self.max_edit_distance,
             self.fuzzy_prefix_chars,
             self.fold,
+            self.alias_typos,
         ) == (
             other.min_word_chars,
             other.max_edit_distance,
             other.fuzzy_prefix_chars,
             other.fold,
+            other.alias_typos,
         )
     }
 }
@@ -1037,6 +1045,14 @@ pub struct Segment {
     fields: Option<FsstColumn>,
     /// Context tag to locals.
     pub(crate) contexts: Keyed,
+    /// The words of synonyms, when built with `alias_typos`.
+    pub(crate) alias_words: Option<Vocabulary>,
+}
+
+/// Words with their delete variants, for typo correction.
+pub(crate) struct Vocabulary {
+    pub(crate) words: Words,
+    pub(crate) variants: Variants,
 }
 
 impl Segment {
@@ -1105,6 +1121,7 @@ impl Segment {
         let mut context_keys = KeyArena::default();
         // Per word: postings and occurrences.
         let mut words = WordTable::default();
+        let mut alias_words = WordTable::default();
         let mut lower = String::new();
         for (local, doc) in docs.iter().enumerate() {
             let local = local as u32;
@@ -1116,10 +1133,13 @@ impl Segment {
             }
             title_keys.push(lower.as_bytes(), local)?;
             for alias in doc.aliases {
-                alias_keys.push(
-                    text::normalize(&alias.text, config.fold).as_bytes(),
-                    local << 1 | alias.kind as u32,
-                )?;
+                let normalized = text::normalize(&alias.text, config.fold);
+                if config.alias_typos && alias.kind == AliasKind::Synonym {
+                    for word in indexed_words(&normalized, config.min_word_chars) {
+                        alias_words.add(word, local);
+                    }
+                }
+                alias_keys.push(normalized.as_bytes(), local << 1 | alias.kind as u32)?;
             }
             let mut contexts: Vec<&str> = doc.contexts.iter().map(String::as_str).collect();
             contexts.sort_unstable();
@@ -1130,7 +1150,8 @@ impl Segment {
         }
 
         let words = words.sorted();
-        if u32::try_from(words.len()).is_err() {
+        let alias_words = alias_words.sorted();
+        if u32::try_from(words.len().max(alias_words.len())).is_err() {
             return Err(Error::input("too many distinct words for one segment"));
         }
 
@@ -1218,6 +1239,16 @@ impl Segment {
             Box::new(move |w| words_ref.write_variants(w, config)),
         ];
         write_sections(&mut sink, config, sections)?;
+        if config.alias_typos {
+            let mut alias_words = alias_words;
+            let postings = std::mem::take(&mut alias_words.postings);
+            let alias_words = &alias_words;
+            let sections: Vec<Section> = vec![
+                Box::new(move |w| alias_words.write(w, postings)),
+                Box::new(move |w| alias_words.write_variants(w, config)),
+            ];
+            write_sections(&mut sink, config, sections)?;
+        }
         let bytes = sink.len();
         let segment = sink.finish()?;
         tracing::debug!(
@@ -1367,25 +1398,39 @@ impl Segment {
             .collect()
     }
 
+    /// The words and delete variants of `vocab`, if this segment holds them.
+    pub(crate) fn vocabulary(&self, vocab: crate::index::Vocab) -> Option<(&Words, &Variants)> {
+        match vocab {
+            crate::index::Vocab::Titles => Some((&self.words, &self.variants)),
+            crate::index::Vocab::Aliases => {
+                self.alias_words.as_ref().map(|v| (&v.words, &v.variants))
+            }
+        }
+    }
+
+    /// The indexed words of `local`'s synonyms, repeats included.
+    pub(crate) fn alias_doc_words(&self, local: usize) -> Vec<String> {
+        let (aliases, _) = self
+            .stored_block(local / DOCS_PER_BLOCK)
+            .swap_remove(local % DOCS_PER_BLOCK);
+        aliases
+            .into_iter()
+            .filter(|a| a.kind == AliasKind::Synonym)
+            .flat_map(|a| {
+                let lower = text::normalize(&a.text, self.config.fold);
+                indexed_words(&lower, self.config.min_word_chars)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     pub(crate) fn max_score(&self) -> f64 {
         self.max_score
     }
 
     pub(crate) fn weight(&self, local: usize) -> f32 {
         self.weights.get(local)
-    }
-
-    pub(crate) fn word_text(&self, ordinal: u32) -> &str {
-        self.words.text(ordinal)
-    }
-
-    pub(crate) fn word_count(&self) -> u32 {
-        self.words.len()
-    }
-
-    /// Occurrences of the word at `ordinal`; none for an ordinal out of range in a corrupt file.
-    pub(crate) fn word_freq_at(&self, ordinal: u32) -> u32 {
-        self.words.freq(ordinal)
     }
 
     /// Occurrences of `word` in this segment's texts, counting repeats within a text.
@@ -1479,6 +1524,7 @@ impl Segment {
             compact_keys,
             build_threads: 1,
             fold,
+            alias_typos: flags & HAS_ALIAS_WORDS != 0,
             layout,
         };
         let ids = Blocked::read(&mut r, full)?;
@@ -1500,6 +1546,14 @@ impl Segment {
         let contexts = Keyed::read(&mut r, Dictionary::Fst, local_bound, full)?;
         let words = Words::read(&mut r, local_bound, full)?;
         let variants = Variants::read(&mut r, words.len(), full)?;
+        let alias_words = config
+            .alias_typos
+            .then(|| -> Result<Vocabulary, Error> {
+                let words = Words::read(&mut r, local_bound, full)?;
+                let variants = Variants::read(&mut r, words.len(), full)?;
+                Ok(Vocabulary { words, variants })
+            })
+            .transpose()?;
         r.align()?;
         r.u64()?;
         r.finish()?;
@@ -1521,6 +1575,7 @@ impl Segment {
             keys,
             fields,
             contexts,
+            alias_words,
         };
         let valid = segment.shapes.len == n
             && (!full || (1..n).all(|i| segment.id(i - 1) < segment.id(i)))
@@ -1925,9 +1980,9 @@ fn write_header(
     let mut w = Writer::spilling(sink);
     w.raw(MAGIC);
     // The oldest version that can hold the segment, so older releases still read what they can.
-    let version = match (config.fold, has_fields) {
-        (Fold::None, false) => VERSION,
-        (Fold::None, true) => FIELDS_VERSION,
+    let version = match (config.fold, config.alias_typos, has_fields) {
+        (Fold::None, false, false) => VERSION,
+        (Fold::None, false, true) => FIELDS_VERSION,
         _ => FLAGS_VERSION,
     };
     w.u64(version);
@@ -1939,7 +1994,13 @@ fn write_header(
     ]);
     w.raw(&[layout.aliases.code()]);
     if version == FLAGS_VERSION {
-        w.raw(&[if has_fields { HAS_FIELDS } else { 0 }, config.fold.code()]);
+        let flags = if has_fields { HAS_FIELDS } else { 0 }
+            | if config.alias_typos {
+                HAS_ALIAS_WORDS
+            } else {
+                0
+            };
+        w.raw(&[flags, config.fold.code()]);
     }
     let factor = crate::index::POPULARITY_WEIGHT * 10.0;
     let max_score = crate::index::max_score_of(|| {

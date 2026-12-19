@@ -407,10 +407,32 @@ impl Segment {
         // places are gone.
         {
             let mut w = Writer::spilling(&mut sink);
-            let words = Self::merge_words(&mut w, parts, &place)?;
+            let words = Self::merge_words(
+                &mut w,
+                parts,
+                &place,
+                |s| Some(&s.words),
+                |s, l| s.doc_words(l),
+            )?;
             w.align();
-            drop(places);
-            words.write_variants(&mut w, config)?;
+            if config.alias_typos {
+                words.write_variants(&mut w, config)?;
+                w.align();
+                drop(words);
+                let alias_words = Self::merge_words(
+                    &mut w,
+                    parts,
+                    &place,
+                    |s| s.alias_words.as_ref().map(|v| &v.words),
+                    |s, l| s.alias_doc_words(l),
+                )?;
+                w.align();
+                drop(places);
+                alias_words.write_variants(&mut w, config)?;
+            } else {
+                drop(places);
+                words.write_variants(&mut w, config)?;
+            }
             w.align();
             w.finish()?;
         }
@@ -429,28 +451,44 @@ impl Segment {
     /// The union of the parts' words, with postings remapped and occurrences in hidden documents
     /// taken out; words left without a live document are dropped.
     /// Writes the merged words section to `w`, the postings as they come, and returns the words.
-    fn merge_words(
+    fn merge_words<'s>(
         w: &mut Writer,
-        parts: &[Part],
+        parts: &'s [Part],
         place: &impl Fn(usize, u32) -> Option<u32>,
+        words_of: impl Fn(&'s Segment) -> Option<&'s Words>,
+        doc_words: impl Fn(&Segment, usize) -> Vec<String>,
     ) -> Result<SortedWords, Error> {
         let hidden: Vec<FxHashMap<String, u32>> = parts
             .iter()
             .map(|p| {
                 let mut counts = FxHashMap::default();
                 for local in (0..p.segment.len()).filter(|&l| p.hidden[l]) {
-                    for word in p.segment.doc_words(local) {
+                    for word in doc_words(p.segment, local) {
                         *counts.entry(word).or_default() += 1;
                     }
                 }
                 counts
             })
             .collect();
-        let cursors = parts.iter().map(|p| WordCursor::new(&p.segment.words, b""));
+        let cursors = parts
+            .iter()
+            .filter_map(|p| words_of(p.segment))
+            .map(|words| WordCursor::new(words, b""));
+        let owners: Vec<usize> = (0..parts.len())
+            .filter(|&p| words_of(parts[p].segment).is_some())
+            .collect();
         // The parts' words together bound the merged ones; reserved once, so the buffers never copy
         // themselves while growing, and untouched pages cost nothing.
-        let count: usize = parts.iter().map(|p| p.segment.words.len() as usize).sum();
-        let text: usize = parts.iter().map(|p| p.segment.words.text_bytes()).sum();
+        let count: usize = parts
+            .iter()
+            .filter_map(|p| words_of(p.segment))
+            .map(|w| w.len() as usize)
+            .sum();
+        let text: usize = parts
+            .iter()
+            .filter_map(|p| words_of(p.segment))
+            .map(Words::text_bytes)
+            .sum();
         let mut words = SortedWords {
             keys: Vec::with_capacity(text + count),
             key_ends: Vec::with_capacity(count),
@@ -466,15 +504,17 @@ impl Segment {
             let Ok(word) = std::str::from_utf8(&key[..key.len().saturating_sub(1)]) else {
                 return Ok(());
             };
-            for &(part, ordinal) in hits {
-                let segment = parts[part].segment;
+            for &(cursor, ordinal) in hits {
+                let part = owners[cursor];
+                let Some(source) = words_of(parts[part].segment) else {
+                    continue;
+                };
                 postings.extend(
-                    segment
-                        .words
+                    source
                         .postings(ordinal as u32)
                         .filter_map(|l| place(part, l)),
                 );
-                let occurrences = segment.word_freq_at(ordinal as u32);
+                let occurrences = source.freq(ordinal as u32);
                 freq += occurrences.saturating_sub(hidden[part].get(word).copied().unwrap_or(0));
             }
             if postings.is_empty() {
@@ -583,6 +623,22 @@ mod tests {
         let index = Index::new(segments, IndexOptions::default()).unwrap();
         let merged = index.compact().unwrap();
         assert_eq!(merged.config().fold, Fold::Accents);
+        assert_eq!(merged.to_bytes(), rebuilt(&index).to_bytes());
+        merged.verify().unwrap();
+    }
+
+    #[test]
+    fn merging_segments_with_alias_words_matches_rebuilding() {
+        let config = BuildOptions::default().alias_typos(true);
+        let base = (0..600).map(|i| doc(i, format!("title {i}")));
+        let update = (500..800).map(|i| doc(i, format!("other {i}")));
+        let segments = vec![
+            Arc::new(Segment::build_with(config, base, []).unwrap()),
+            Arc::new(Segment::build_with(config, update, [7, 14]).unwrap()),
+        ];
+        let index = Index::new(segments, IndexOptions::default()).unwrap();
+        let merged = index.compact().unwrap();
+        assert!(merged.config().alias_typos);
         assert_eq!(merged.to_bytes(), rebuilt(&index).to_bytes());
         merged.verify().unwrap();
     }

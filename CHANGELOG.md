@@ -13,6 +13,13 @@ All notable changes to this project are documented here. The format follows
   "lodz" and "Straße" matches "strasse"; highlights still mark the original characters. Segments built
   with it use segment format 23, which older releases cannot read; segments without it keep formats 21
   and 22. Folded and unfolded segments cannot share an index.
+- Weighted, typo-tolerant synonyms: the query option `alias_weight` (on `Query`, `SearchOptions` and
+  `HybridOptions` in Rust, `complete(..., alias_weight=...)` in Python) ranks synonym matches beside
+  direct ones, their scores times the weight, instead of below them. The build option `alias_typos`
+  indexes the words of synonyms, so such queries also correct misspelt synonyms, reported as
+  `MatchKind::FuzzySynonym` and ranked among the other corrections. Segments built with `alias_typos`
+  use segment format 23 and cannot share an index with segments built without it; queries without
+  `alias_weight` rank as before.
 
 ## [0.3.0](https://github.com/sayef/completype/compare/v0.2.7...v0.3.0) - 2026-12-16
 
