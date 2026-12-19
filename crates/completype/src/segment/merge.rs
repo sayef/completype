@@ -403,6 +403,17 @@ impl Segment {
             }),
         ];
         write_sections(&mut sink, streaming, sections)?;
+        // At most two per document, so they wait in memory for the places to go.
+        let initialisms = config
+            .initialisms
+            .then(|| {
+                merge_keyed(
+                    parts,
+                    |s| s.initialisms.as_ref().expect("segments of one config"),
+                    place,
+                )
+            })
+            .transpose()?;
         // The words, their postings written out as they are merged, then their variants, once the
         // places are gone.
         {
@@ -435,6 +446,11 @@ impl Segment {
             }
             w.align();
             w.finish()?;
+        }
+        if let Some(initialisms) = initialisms {
+            let section: Section =
+                Box::new(move |w| Keyed::write_groups(w, Dictionary::Fst, initialisms.iter()));
+            write_sections(&mut sink, streaming, vec![section])?;
         }
         let bytes = sink.len();
         let segment = sink.finish()?;
@@ -639,6 +655,22 @@ mod tests {
         let index = Index::new(segments, IndexOptions::default()).unwrap();
         let merged = index.compact().unwrap();
         assert!(merged.config().alias_typos);
+        assert_eq!(merged.to_bytes(), rebuilt(&index).to_bytes());
+        merged.verify().unwrap();
+    }
+
+    #[test]
+    fn merging_segments_with_initialisms_matches_rebuilding() {
+        let config = BuildOptions::default().initialisms(true);
+        let base = (0..600).map(|i| doc(i, format!("Alpha Beta Gamma {i}")));
+        let update = (500..800).map(|i| doc(i, format!("Delta of Epsilon {}", i % 9)));
+        let segments = vec![
+            Arc::new(Segment::build_with(config, base, []).unwrap()),
+            Arc::new(Segment::build_with(config, update, [3]).unwrap()),
+        ];
+        let index = Index::new(segments, IndexOptions::default()).unwrap();
+        let merged = index.compact().unwrap();
+        assert!(merged.config().initialisms);
         assert_eq!(merged.to_bytes(), rebuilt(&index).to_bytes());
         merged.verify().unwrap();
     }

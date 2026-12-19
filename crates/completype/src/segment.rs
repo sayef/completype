@@ -29,10 +29,12 @@ const VERSION: u64 = 21;
 /// A segment with stored fields; without any it is still written as `VERSION`, readable by older
 /// releases.
 const FIELDS_VERSION: u64 = 22;
-/// A segment with a flags byte (stored fields, folding, alias words); written only when a flag needs it.
+/// A segment with a flags byte (stored fields, folding, alias words, initialisms); written only when a
+/// flag needs it.
 const FLAGS_VERSION: u64 = 23;
 const HAS_FIELDS: u8 = 1;
 const HAS_ALIAS_WORDS: u8 = 2;
+const HAS_INITIALISMS: u8 = 4;
 const DOCS_PER_BLOCK: usize = 128;
 const ZSTD_LEVEL: i32 = 3;
 
@@ -66,6 +68,9 @@ pub struct BuildOptions {
     /// Index the words of synonyms with their delete variants, so queries with an alias weight
     /// also correct typos against synonyms. All segments of an index share it.
     pub alias_typos: bool,
+    /// Derive initialisms from texts, such as "ibm" for "International Business Machines", matched
+    /// whole below explicit abbreviations. All segments of an index share it.
+    pub initialisms: bool,
     /// Which structure holds each key set. Chosen per access pattern; overridable for benchmarks only.
     #[doc(hidden)]
     pub layout: Layout,
@@ -80,6 +85,7 @@ crate::setters!(BuildOptions {
     build_threads: usize,
     fold: Fold,
     alias_typos: bool,
+    initialisms: bool,
 });
 
 impl BuildOptions {
@@ -101,6 +107,7 @@ impl Default for BuildOptions {
             build_threads: 1,
             fold: Fold::None,
             alias_typos: false,
+            initialisms: false,
             layout: Layout::default(),
         }
     }
@@ -148,12 +155,14 @@ impl BuildOptions {
             self.fuzzy_prefix_chars,
             self.fold,
             self.alias_typos,
+            self.initialisms,
         ) == (
             other.min_word_chars,
             other.max_edit_distance,
             other.fuzzy_prefix_chars,
             other.fold,
             other.alias_typos,
+            other.initialisms,
         )
     }
 }
@@ -1047,6 +1056,8 @@ pub struct Segment {
     pub(crate) contexts: Keyed,
     /// The words of synonyms, when built with `alias_typos`.
     pub(crate) alias_words: Option<Vocabulary>,
+    /// Initialism to locals, when built with `initialisms`.
+    pub(crate) initialisms: Option<Keyed>,
 }
 
 /// Words with their delete variants, for typo correction.
@@ -1119,6 +1130,7 @@ impl Segment {
         let mut title_keys = KeyArena::default();
         let mut alias_keys = KeyArena::default();
         let mut context_keys = KeyArena::default();
+        let mut initialism_keys = KeyArena::default();
         // Per word: postings and occurrences.
         let mut words = WordTable::default();
         let mut alias_words = WordTable::default();
@@ -1132,6 +1144,11 @@ impl Segment {
                 words.add(word, local);
             }
             title_keys.push(lower.as_bytes(), local)?;
+            if config.initialisms {
+                for initialism in text::initialisms(doc.text, config.fold) {
+                    initialism_keys.push(initialism.as_bytes(), local)?;
+                }
+            }
             for alias in doc.aliases {
                 let normalized = text::normalize(&alias.text, config.fold);
                 if config.alias_typos && alias.kind == AliasKind::Synonym {
@@ -1248,6 +1265,11 @@ impl Segment {
                 Box::new(move |w| alias_words.write_variants(w, config)),
             ];
             write_sections(&mut sink, config, sections)?;
+        }
+        if config.initialisms {
+            let section: Section =
+                Box::new(move |w| Keyed::write_packed(w, Dictionary::Fst, initialism_keys));
+            write_sections(&mut sink, config, vec![section])?;
         }
         let bytes = sink.len();
         let segment = sink.finish()?;
@@ -1525,6 +1547,7 @@ impl Segment {
             build_threads: 1,
             fold,
             alias_typos: flags & HAS_ALIAS_WORDS != 0,
+            initialisms: flags & HAS_INITIALISMS != 0,
             layout,
         };
         let ids = Blocked::read(&mut r, full)?;
@@ -1554,6 +1577,10 @@ impl Segment {
                 Ok(Vocabulary { words, variants })
             })
             .transpose()?;
+        let initialisms = config
+            .initialisms
+            .then(|| Keyed::read(&mut r, Dictionary::Fst, local_bound, full))
+            .transpose()?;
         r.align()?;
         r.u64()?;
         r.finish()?;
@@ -1576,6 +1603,7 @@ impl Segment {
             fields,
             contexts,
             alias_words,
+            initialisms,
         };
         let valid = segment.shapes.len == n
             && (!full || (1..n).all(|i| segment.id(i - 1) < segment.id(i)))
@@ -1980,9 +2008,10 @@ fn write_header(
     let mut w = Writer::spilling(sink);
     w.raw(MAGIC);
     // The oldest version that can hold the segment, so older releases still read what they can.
-    let version = match (config.fold, config.alias_typos, has_fields) {
-        (Fold::None, false, false) => VERSION,
-        (Fold::None, false, true) => FIELDS_VERSION,
+    let plain = config.fold == Fold::None && !config.alias_typos && !config.initialisms;
+    let version = match (plain, has_fields) {
+        (true, false) => VERSION,
+        (true, true) => FIELDS_VERSION,
         _ => FLAGS_VERSION,
     };
     w.u64(version);
@@ -1994,12 +2023,14 @@ fn write_header(
     ]);
     w.raw(&[layout.aliases.code()]);
     if version == FLAGS_VERSION {
-        let flags = if has_fields { HAS_FIELDS } else { 0 }
-            | if config.alias_typos {
-                HAS_ALIAS_WORDS
-            } else {
-                0
-            };
+        let flags = [
+            (has_fields, HAS_FIELDS),
+            (config.alias_typos, HAS_ALIAS_WORDS),
+            (config.initialisms, HAS_INITIALISMS),
+        ]
+        .into_iter()
+        .filter(|&(on, _)| on)
+        .fold(0, |flags, (_, bit)| flags | bit);
         w.raw(&[flags, config.fold.code()]);
     }
     let factor = crate::index::POPULARITY_WEIGHT * 10.0;

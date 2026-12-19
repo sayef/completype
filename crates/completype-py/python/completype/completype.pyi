@@ -143,6 +143,7 @@ class SegmentWriter:
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
         alias_typos: bool = False,
+        initialisms: bool = False,
     ) -> None: ...
     def add(self, documents: DocumentDict | Document | Documents) -> None: ...
     def finish(self) -> list[Segment]: ...
@@ -162,6 +163,7 @@ class Segment:
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
         alias_typos: bool = False,
+        initialisms: bool = False,
         path: str | PathLike[str] | None = None,
     ) -> Segment: ...
     @property
@@ -206,6 +208,7 @@ class Index:
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
         alias_typos: bool = False,
+        initialisms: bool = False,
     ) -> Index: ...
     def complete(
         self, query: str, limit: int = 10, *, contexts: Sequence[str] | None = None,
@@ -485,6 +488,7 @@ class Database:
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
         alias_typos: bool = False,
+        initialisms: bool = False,
     ) -> None: ...
     def namespace(self, name: str) -> DatabaseNamespace:
         """Namespace `name`: 1 to 128 letters, digits, '.', '_' or '-'. Does no I/O."""
@@ -747,6 +751,7 @@ class Client:
         build_threads: int = 1,
         fold: Literal["none", "accents"] = "none",
         alias_typos: bool = False,
+        initialisms: bool = False,
     ) -> None: ...
     def namespace(self, name: str) -> ClientNamespace: ...
     def collections(self) -> list[str]: ...

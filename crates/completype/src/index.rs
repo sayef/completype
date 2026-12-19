@@ -169,6 +169,8 @@ pub(crate) enum Field {
     Title,
     Word,
     Alias,
+    /// Looked up whole only.
+    Initialism,
 }
 
 /// An immutable, searchable view over segments ordered oldest to newest.
@@ -688,6 +690,7 @@ impl Index {
             Field::Title => KeyCursor::Titles(seg.title_cursor(prefix)),
             Field::Word => KeyCursor::Words(&seg.words, WordCursor::new(&seg.words, prefix)),
             Field::Alias => KeyCursor::Keyed(&seg.aliases, seg.aliases.map.cursor(prefix)),
+            Field::Initialism => unreachable!("initialisms are looked up whole"),
         }
     }
 
@@ -798,6 +801,7 @@ impl Index {
                 }
                 Field::Word => seg.words.ordinal(&key).map(|o| seg.words.postings(o)),
                 Field::Alias => seg.aliases.get(&key),
+                Field::Initialism => seg.initialisms.as_ref().and_then(|k| k.get(&key)),
             };
             let Some(postings) = postings else {
                 continue;

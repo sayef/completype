@@ -14,7 +14,7 @@ Every name on this page is importable from `completype`.
 
 `connect(url, ...)` is `Database(url, ...)`: it takes `url`, `options`, `cache_dir` and the build options
 `min_word_chars`, `max_edit_distance`, `fuzzy_prefix_chars`, `vector_bits`, `compact_keys`,
-`build_threads`, `fold` and `alias_typos`. See [Configuration](../guides/configuration.md#database-options).
+`build_threads`, `fold`, `alias_typos` and `initialisms`. See [Configuration](../guides/configuration.md#database-options).
 
 ::: completype.Database
     options:

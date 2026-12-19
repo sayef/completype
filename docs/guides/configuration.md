@@ -31,6 +31,7 @@ Build options decide what a segment stores. All segments of one index must share
 | `build_threads` | 1 | Threads for building. 1 has the lowest peak memory; 0 uses all cores. |
 | `fold` | `"none"` | `"accents"` also folds compatibility forms (NFKD) and removes accents, in texts, aliases and queries alike: "Łódź" matches "lodz", "Straße" matches "strasse", "ﬁ" matches "fi". Highlights still mark the original characters. Changing it means rebuilding the index. |
 | `alias_typos` | `False` | Also index the words of synonyms, so queries with an `alias_weight` correct misspelt synonyms. Changing it means rebuilding the index. |
+| `initialisms` | `False` | Derive initialisms from texts, so "ibm" and "I.B.M." find "International Business Machines" and "bny" finds "Bank of New York": each word's first letter, or all letters of an all-caps word of up to five, with and without words such as "of" and "the". At least three letters, matched whole, ranked below prefix matches and explicit abbreviations as `MatchKind.INITIALISM`. Changing it means rebuilding the index. |
 
 Passed to: `connect`, `Segment.build`, `SegmentWriter`, `Index.from_documents` (all but `compact_keys`)
 and `Client`.
